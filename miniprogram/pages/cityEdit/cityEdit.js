@@ -75,8 +75,6 @@ Page({
       title: item.title,
       date: item.date,
       spot: item.spot,
-      // 库里的值都是人填的，不参与「跟着上一行变」
-      spotAuto: false,
     }));
 
     this.setData({
@@ -94,33 +92,15 @@ Page({
     this._snapshot = serialize(photos);
   },
 
-  // 同一个景点的照片一般是连续录入的，所以填这一行时把后面还没填的行一起带上，
-  // 直到遇到你亲手填过的那一行就停。
-  //
-  // spotAuto 标记「这一行的景点是从上一行带过来的」：只有靠这个标记才能在每次
-  // 输入时都重新带一遍。早先只用「后面那行为空」判断，结果只带上了第一个字——
-  // 敲第二个字时后面几行已经非空，就不再跟着更新了，保存进去是半截的景点名。
+  // 景点只改当前这一行，不往后带：没填的行就保持空，省得手一抖把一串
+  // 不相干的照片归到同一个景点里
   onSpotInput(e) {
     const index = Number(e.currentTarget.dataset.index);
-    const photos = this.data.photos;
-    if (!photos[index]) return;
+    if (!this.data.photos[index]) return;
 
-    const value = e.detail.value;
-    const patch = {
-      ['photos[' + index + '].spot']: value,
-      // 这一行由用户亲手编辑，不再跟随任何一行
-      ['photos[' + index + '].spotAuto']: false,
-    };
-
-    for (let i = index + 1; i < photos.length; i++) {
-      // 遇到自己填过的行就停，不跨过一个景点去改后面的
-      if (photos[i].spot && !photos[i].spotAuto) break;
-
-      patch['photos[' + i + '].spot'] = value;
-      patch['photos[' + i + '].spotAuto'] = Boolean(value);
-    }
-
-    this.setData(patch, () => {
+    this.setData({
+      ['photos[' + index + '].spot']: e.detail.value,
+    }, () => {
       this.syncDirty();
     });
   },
