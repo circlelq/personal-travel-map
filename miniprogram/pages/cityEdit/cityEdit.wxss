@@ -79,6 +79,27 @@ page {
   background: #f0f0f0;
 }
 
+/* 新加的照片还没传到 COS，用占位块占住缩略图的位置 */
+.photo-thumb-pending {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22rpx;
+  color: #b5b5b5;
+  background: #f7f7f7;
+  border: 2rpx dashed #e0e0e0;
+}
+
+/* 库里已有的照片不能改文件名，用静态文本代替输入框 */
+.field-static {
+  line-height: 64rpx;
+  font-size: 26rpx;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .photo-main {
   flex: 1;
   min-width: 0;
@@ -133,6 +154,18 @@ page {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 添加照片 */
+.add-bar {
+  margin: 8rpx 0 4rpx;
+  padding: 28rpx 0;
+  font-size: 28rpx;
+  color: var(--brand);
+  text-align: center;
+  background: #ffffff;
+  border: 2rpx dashed var(--brand);
+  border-radius: 16rpx;
 }
 
 .empty {

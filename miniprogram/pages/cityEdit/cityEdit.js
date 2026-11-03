@@ -75,6 +75,8 @@ Page({
       title: item.title,
       date: item.date,
       spot: item.spot,
+      // 库里已有的照片不能改文件名：它必须和 COS 上的对象一一对应
+      isNew: false,
     }));
 
     this.setData({
@@ -90,6 +92,68 @@ Page({
     });
 
     this._snapshot = serialize(photos);
+  },
+
+  // 这里只是往 photos 里加一条「待上传」的记录，图片本身仍然要按命名传到 COS：
+  // 预览图/{城市}/{文件名}.jpg 与 原图/{城市}/{文件名}.jpg。
+  // 只做登记不做上传，是因为桶在腾讯云侧，小程序端直传需要额外发临时密钥，
+  // 而加一条信息的场景用电脑传图更省事
+  onAddPhoto() {
+    const photos = this.data.photos || [];
+    const item = {
+      key: 'new-' + Date.now() + '-' + photos.length,
+      file: '',
+      preview: '',
+      original: '',
+      title: '',
+      date: '',
+      spot: '',
+      isNew: true,
+    };
+
+    this.setData({
+      photos: photos.concat([item]),
+    }, () => {
+      this.syncDirty();
+      // 新行加在列表末尾，滚到底让人直接看到刚加的那一条
+      wx.pageScrollTo({
+        scrollTop: 99999,
+        duration: 250,
+      });
+    });
+  },
+
+  // 只有新加的行能填文件名。斜杠会被去掉：文件名是一层结构，
+  // 带分隔符拼出来的 URL 会指向不存在的目录
+  onFileInput(e) {
+    const index = Number(e.currentTarget.dataset.index);
+    const photo = this.data.photos[index];
+    if (!photo || !photo.isNew) return;
+
+    const value = e.detail.value.replace(/[/\\]/g, '').trim();
+
+    this.setData({
+      ['photos[' + index + '].file']: value,
+    }, () => {
+      this.syncDirty();
+    });
+  },
+
+  // 只移除还没写进库的新行。库里已有的照片不给删：
+  // 删掉的是一条记录，COS 上的图还在，容易留下对不上的孤儿文件
+  onRemovePhoto(e) {
+    const index = Number(e.currentTarget.dataset.index);
+    const photos = this.data.photos;
+    if (!photos[index] || !photos[index].isNew) return;
+
+    const rest = photos.filter((_, i) => i !== index);
+
+    this.setData({
+      photos: rest,
+      previewUrls: rest.map(item => item.original).filter(Boolean),
+    }, () => {
+      this.syncDirty();
+    });
   },
 
   // 景点只改当前这一行，不往后带：没填的行就保持空，省得手一抖把一串
@@ -142,7 +206,8 @@ Page({
   previewPhoto(e) {
     const index = Number(e.currentTarget.dataset.index);
     const photo = this.data.photos[index];
-    if (!photo) return;
+    // 新加的照片还没上传，没有可预览的地址
+    if (!photo || !photo.original) return;
 
     wx.previewImage({
       current: photo.original,
@@ -197,16 +262,41 @@ Page({
   onSave() {
     if (this.data.saving || !this.data.dirty) return;
 
+    // 新加但没填文件名的行直接丢掉，不写进库
+    const photos = this.data.photos.filter(item => !item.isNew || item.file.trim());
+
+    const problem = findProblem(photos);
+    if (problem) {
+      wx.showModal({
+        title: '还不能保存',
+        content: problem,
+        showCancel: false,
+        confirmColor: '#557e56',
+      });
+      return;
+    }
+
     this.setData({
       saving: true,
     });
 
-    this.updatePhotos(this.data.cityId, 0).then(() => {
-      this._snapshot = serialize(this.data.photos);
+    this.updatePhotos(this.data.cityId, photos).then(() => {
+      // 保存成功后新行变成库里的行：文件名锁住，缩略图地址也补出来
+      const saved = photos.map((item, index) => ({
+        ...item,
+        key: 'photo-' + index,
+        preview: previewUrl(this.data.cityName, item.file),
+        original: originalUrl(this.data.cityName, item.file),
+        isNew: false,
+      }));
+
       this.setData({
+        photos: saved,
+        previewUrls: saved.map(item => item.original),
         saving: false,
         dirty: false,
       });
+      this._snapshot = serialize(saved);
       // 自己返回时不需要再弹「放弃修改」
       wx.disableAlertBeforeUnload();
 
@@ -229,8 +319,8 @@ Page({
 
   // 写操作走云函数而不是直连数据库：city 集合对客户端是只读的，
   // 「谁能编辑」由云函数里的管理员名单决定，客户端说了不算
-  updatePhotos(cityId) {
-    const photos = this.data.photos.map(item => {
+  updatePhotos(cityId, list) {
+    const photos = (list || []).map(item => {
       const photo = {
         file: item.file,
       };
@@ -251,13 +341,36 @@ Page({
   },
 })
 
-// 只比较会被保存的字段，视图层的预览图地址之类不参与
+// 只比较会被保存的字段，视图层的预览图地址之类不参与。
+// 新加但没填文件名的行不算改动——保存时它们会被丢掉
 function serialize(photos) {
-  return JSON.stringify((photos || []).map(item => ({
-    spot: item.spot || '',
-    title: item.title || '',
-    date: item.date || '',
-  })));
+  return JSON.stringify((photos || [])
+    .filter(item => !item.isNew || (item.file || '').trim())
+    .map(item => ({
+      file: item.file || '',
+      spot: item.spot || '',
+      title: item.title || '',
+      date: item.date || '',
+    })));
+}
+
+// 存进库之前挡一道：文件名决定了图片在 COS 上的地址，错了就是详情页裂图
+function findProblem(photos) {
+  const seen = Object.create(null);
+
+  for (let i = 0; i < photos.length; i++) {
+    const file = (photos[i].file || '').trim();
+    const where = '第 ' + (i + 1) + ' 张照片';
+
+    if (!file) return where + '还没填文件名';
+    if (/\.(jpg|jpeg|png)$/i.test(file)) return where + '的文件名不要带扩展名，图片固定是 .jpg';
+    if (file.length > 120) return where + '的文件名太长了';
+    if (seen[file]) return where + '的文件名和前面重复了';
+
+    seen[file] = true;
+  }
+
+  return '';
 }
 
 // 云函数返回的错误码比原始报错更能说明问题，按码分别给能照做的提示
