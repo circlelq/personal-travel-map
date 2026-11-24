@@ -32,7 +32,6 @@ miniprogram/
 ├── app.js             全局逻辑与版本更新检查（不再初始化 wx.cloud）
 ├── app.json           页面注册与 tabBar
 ├── app.wxss           全局设计变量
-├── cloudfunctions/    历史遗留的微信云函数，前端已无调用，可手动删除
 ├── utils/
 │   ├── backend.js     支付宝云网关地址、EDIT_TOKEN 与 wx.request 封装
 │   ├── db.js          数据访问层：按 action 调 cityApi

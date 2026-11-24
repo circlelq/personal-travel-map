@@ -29,8 +29,7 @@ web/
 │   ├── city.js       文档归一化、COS 图片地址、照片分组（与小程序同源）
 │   ├── home.js       首页逻辑
 │   ├── detail.js     详情页逻辑
-│   ├── style.css     样式
-│   └── cloudbase.iife.js   历史遗留，页面已不引用，可手动删除
+│   └── style.css     样式
 └── README.md
 scripts/export-cities.mjs   从支付宝云网关重新导出 cities.json
 ```
@@ -111,14 +110,6 @@ node scripts/export-cities.mjs
 2. 再停用 / 销毁腾讯云云开发环境
 
 中间旧站还能当回退余地，别反过来。
-
-## 历史遗留（可手动删除）
-
-- `web/assets/cloudbase.iife.js`：早期 `@cloudbase/js-sdk` 的本地打包产物（约 769 KB），
-  两个 HTML 已不再引用，页面运行完全不依赖它
-- `miniprogram/cloudfunctions/`：微信云开发时代的云函数，前端已无任何调用
-
-本次删除文件被环境权限规则拦下，所以它们留在仓库里，不影响运行，也不再被加载。
 
 ## 这版刻意没做的
 

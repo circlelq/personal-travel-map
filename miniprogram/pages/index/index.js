@@ -34,12 +34,10 @@ Page({
   },
 
   // 问一次云函数「我是不是管理员」，不是就不显示编辑入口。
-  // 判定放在服务端，客户端改数据也骗不过去
+  // 服务端会校验 EDIT_TOKEN，客户端不能绕过写入校验
   checkCanEdit() {
     checkAdmin().then(body => {
-      // 首次迁移时用这个 openid 填云函数里的 ADMIN_USER_IDS，
-      // 拿到之后可以把这行日志删掉
-      console.info('云开发身份', body.userId, 'isAdmin:', !!body.isAdmin);
+      console.info('编辑权限 isAdmin:', !!body.isAdmin);
 
       this.setData({
         canEdit: !!body.isAdmin,

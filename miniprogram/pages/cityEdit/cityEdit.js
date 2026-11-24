@@ -378,12 +378,9 @@ function showSaveError(err) {
   const code = err && err.code;
 
   if (code === 'FORBIDDEN') {
-    const how = err.userId
-      ? '\n\n你的 openid 是 ' + err.userId + '，把它填进 cloudfunctions/updateCityPhotos/index.js 的 ADMIN_USER_IDS 再重新部署即可。'
-      : '';
     wx.showModal({
       title: '没有编辑权限',
-      content: '当前微信号不在管理员名单里。' + how,
+      content: (err && err.message) || '编辑口令未配置或不一致，请检查前端与 cityApi 的 EDIT_TOKEN。',
       showCancel: false,
       confirmColor: '#557e56',
     });

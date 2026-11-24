@@ -25,8 +25,9 @@
    归一化与分组正常；COS 封面带 `localhost:4173` Referer 返回 200、空 Referer 403
    （防盗链仍生效）；所有改动文件语法检查通过。
 
-> 遗留：`web/assets/cloudbase.iife.js`（769 KB）与 `miniprogram/cloudfunctions/`
-> 已无任何引用。本次删除文件被环境权限规则拦下，留在仓库里不影响运行，可手动删除。
+7. 删除已无引用的 `web/assets/cloudbase.iife.js` 与微信云函数
+   `miniprogram/cloudfunctions/updateCityPhotos/`，并移除小程序云函数目录配置；
+   照片编辑的权限错误提示改为展示 `cityApi` 返回的 `EDIT_TOKEN` 配置错误。
 
 ## 1.6.2
 
