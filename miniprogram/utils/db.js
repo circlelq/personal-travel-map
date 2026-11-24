@@ -5,13 +5,15 @@
 //      城市一多就会静默截断，首页只显示前 20 个，而且不会报错
 //   2. 查询条件的构造方式（正则要用 db.RegExp、或查询要用 _.or）和 Mongo
 //      $regex / $or 写法不一样，集中在一处改，页面不用关心
-//   3. 以后网页版要复用同一套查询逻辑时，只改这个文件
+//   3. 后端可切换：微信云开发时端上直读，支付宝小程序云时端上不能直连
+//      NoSQL，改走 cityApi 云函数。页面代码不用感知这件事
 
 import { buildCityQueries } from './city';
+import { isAlipay, alipayCall } from './backend';
 
 const CITY = 'city';
 
-// 小程序端单次读取上限，写死 20
+// 小程序端单次读取上限，写死 20；支付宝云模式由云函数端分页，不受此限
 const PAGE_SIZE = 20;
 // 分页保护：最多翻 50 页（1000 条），防止查不到末尾时死循环
 const MAX_PAGES = 50;
@@ -24,8 +26,47 @@ function collection() {
   return db().collection(CITY);
 }
 
-// 拉全量城市：循环分页直到取不满一页
+// ---------------------------------------------------------------------------
+// 对外 API：按后端分发
+// ---------------------------------------------------------------------------
+
 export async function fetchAllCities() {
+  if (isAlipay()) {
+    const res = await alipayCall('list');
+    return (res && res.items) || [];
+  }
+  return wechatFetchAll();
+}
+
+export async function fetchCityById(id) {
+  if (isAlipay()) {
+    const res = await alipayCall('detail', { id });
+    return (res && res.items) || [];
+  }
+  return wechatFetchById(id);
+}
+
+export async function fetchCityByName(name) {
+  if (isAlipay()) {
+    const res = await alipayCall('byName', { name });
+    return (res && res.items) || [];
+  }
+  return wechatFetchByName(name);
+}
+
+export async function searchCities(keyword) {
+  if (isAlipay()) {
+    const res = await alipayCall('search', { keyword });
+    return (res && res.items) || [];
+  }
+  return wechatSearch(keyword);
+}
+
+// ---------------------------------------------------------------------------
+// 微信云开发：端上直读
+// ---------------------------------------------------------------------------
+
+async function wechatFetchAll() {
   const all = [];
 
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -49,7 +90,7 @@ export async function fetchAllCities() {
 
 // 按 _id 取单条。优先用 doc() 直取，取不到（比如 _id 存成了别的类型）
 // 再退化成按字段查
-export async function fetchCityById(id) {
+async function wechatFetchById(id) {
   try {
     const res = await collection().doc(id).get();
     return res && res.data ? [res.data] : [];
@@ -60,14 +101,15 @@ export async function fetchCityById(id) {
 }
 
 // 按城市名精确取一条，搜索栏回车直达详情用
-export async function fetchCityByName(name) {
+async function wechatFetchByName(name) {
   const res = await collection().where({ name: name }).limit(1).get();
   return (res && res.data) || [];
 }
 
 // 关键词搜索。buildCityQueries 会给出几组候选条件，逐个试：
-// 查询报错或结果为空都换下一组，直到某一组真的查到东西
-export async function searchCities(keyword) {
+// 查询报错或结果为空都换下一组，直到某一组真的查到东西。
+// 支付宝云模式下这段逻辑搬到了 cityApi 云函数里，两边规则要保持一致
+async function wechatSearch(keyword) {
   const queries = buildCityQueries(keyword);
   let lastError = null;
 

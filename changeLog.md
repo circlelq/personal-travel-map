@@ -1,5 +1,22 @@
 # Change Log
 
+## 1.6.1（后端可选，默认未启用）
+
+1. 新增支付宝小程序云后端，**默认仍指微信云开发**，运行行为与 1.6.0 完全一致，
+   不需要重新上传体验版。两套后端用一个开关切换，随时可回退。
+2. 新增 `alipay-cloud/functions/cityApi/`：微信小程序 / H5 不能直连支付宝云 NoSQL，
+   读和写统一走这一个云函数，按 `action` 分发 list / detail / byName / search / check / update；
+   分页查询、搜索正则、照片参数校验、写入前确认记录存在，全部从旧代码搬过来。
+3. 小程序端 `utils/backend.js` / `db.js` / `admin.js`：按开关分发，页面代码零改动。
+   支付宝云走 `wx.request` POST 到 HTTP 访问服务，前端不引任何 SDK、不需要构建 npm。
+4. 网页版 `web/assets/cloud.js`：同样按开关分发，支付宝云时用 `fetch` POST，
+   不再调用 769KB 的 `cloudbase.iife.js`。注意两个 HTML 里的 SDK `<script>` 标签还在，
+   切过去时要一并删掉，否则浏览器仍会下载这个文件。
+5. 新增 `cloudbase-import/alipay-city.json`：从微信云数据库实时导出的最新快照，
+   5 座城市、含 `spot`，供支付宝云控制台直接导入。旧的 `city.1.json` 没有 `spot`，已过时。
+6. 编辑鉴权在支付宝云下改用 `EDIT_TOKEN`（云函数环境变量 + 前端一致）。
+   访问服务鉴权尚在维护中、token 又在前端，**这不是强鉴权**，详见 README。
+
 ## 1.6.0
 
 1. 编辑页支持添加照片：列表底部「添加照片」新增一条记录，填文件名（不带 `.jpg`）与

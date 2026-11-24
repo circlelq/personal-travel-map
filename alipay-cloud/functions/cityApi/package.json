@@ -1,0 +1,9 @@
+{
+  "name": "city-api",
+  "version": "1.0.0",
+  "description": "旅行地图 city 集合的统一读写入口",
+  "main": "index.js",
+  "dependencies": {
+    "@alipay/faas-server-sdk": "latest"
+  }
+}

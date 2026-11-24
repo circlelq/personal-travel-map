@@ -18,8 +18,9 @@
 ## 技术栈
 
 - 原生小程序，基础库 3.10.2
-- 微信云开发（`wx.cloud`），使用 `city` 集合，写操作经云函数 `updateCityPhotos` 鉴权
-- 腾讯云 COS 存放图片（广州，桶 `city-1257850266`）
+- 微信云开发（`wx.cloud`），使用 `city` 集合，写操作经云函数 `updateCityPhotos` 鉴权；
+  另备一套支付宝小程序云后端，见[切换后端](#切换后端到支付宝小程序云)
+- 腾讯云 COS 存放图片（广州，桶 `city-1257850266`），两套后端共用同一份图
 
 ## 目录结构
 
@@ -31,7 +32,9 @@ miniprogram/
 ├── cloudfunctions/
 │   └── updateCityPhotos/  云函数：照片写入与管理员鉴权
 ├── utils/
-│   ├── db.js          数据访问层：分页拉全量与查询条件构造
+│   ├── backend.js     后端切换开关与支付宝云 HTTP 调用封装
+│   ├── db.js          数据访问层：分页拉全量与查询条件构造（按后端分发）
+│   ├── admin.js       编辑权限与照片写入（按后端分发）
 │   └── city.js        文档归一化、COS 图片地址与照片分组
 └── pages/
     ├── index/         城市列表
@@ -45,6 +48,8 @@ scripts/
 ├── emas-to-cloudbase.js   EMAS 数据转成云开发能导入的 JSON Lines
 └── migrate-city.js        旧格式数据迁移到新格式
 web/                       网页版，与小程序共用 city 集合，详见 web/README.md
+alipay-cloud/
+└── functions/cityApi/     支付宝云云函数：city 集合的统一读写入口
 changeLog.md               版本记录
 ```
 
@@ -199,6 +204,63 @@ python3 -m http.server 4173
 > 默认给的 `*.tcloudbaseapp.com` 域名只适合自己看：浏览器首次访问会先弹一个「开发测试」风险提示页，
 > 点「确定访问」后才进页面；官方文档也明确写了生产环境用默认域名可能因流量触发风控被关停。
 > 要长期对外，得绑定**已备案的自定义域名**。
+
+## 切换后端到支付宝小程序云
+
+代码里有两套后端，**默认仍是微信云开发**（`BACKEND = 'wechat'`），切过去之前线上行为不变。
+开关各一处：
+
+| 端 | 文件 | 要填的值 |
+|---|---|---|
+| 小程序 | `miniprogram/utils/backend.js` | `BACKEND`、`ALIPAY_API_URL`、`EDIT_TOKEN` |
+| 网页版 | `web/assets/config.js` | `BACKEND`、`ALIPAY_API_URL` |
+
+微信云开发时小程序端直读 `city` 集合；**支付宝小程序云的 NoSQL 不支持端上直连**，
+读和写统一 POST 到云函数 `cityApi`（`alipay-cloud/functions/cityApi/`），按 `action`
+分发 `list / detail / byName / search / check / update`。原先散在 `utils/db.js` 的
+分页查询和 `updateCityPhotos` 的参数校验都搬到了这个云函数里；搜索的正则规则与
+`utils/city.js` 的 `buildCityQueries` 保持一致，改一边要同步另一边。
+页面代码不用感知后端，`normalizeCity` 和照片分组逻辑两边完全没动。
+
+### 数据
+
+`cloudbase-import/alipay-city.json` 是从微信云数据库实时导出的最新快照（JSON Lines，
+5 座城市、含后来编辑的 `spot`）。这是**本地产物，不进仓库**——目录含 `_id` 与
+`xsecToken`，被 `.gitignore` 有意排除。控制台 → 数据库 → `city` 集合 → 导入，选 **Insert**。
+
+文件保留了原 `_id`（24 位字符串），详情页链接不会失效。若导入报主键类型冲突，
+把每行的 `_id` 删掉让平台重新生成即可——列表会返回新 id，功能不受影响。
+旧的 `cloudbase-import/city.1.json` 是迁移初期的快照，**没有 `spot` 字段**，别用它。
+
+### 控制台配置（按顺序）
+
+1. **云函数** → 新建 `cityApi` → 上传 `alipay-cloud/functions/cityApi/` 目录
+2. 函数配置 → 环境变量 → 加 `EDIT_TOKEN`，值自己起一个长随机串
+3. **环境管理 → 访问服务** → 打开 HTTP 访问 → 新建路由，路径如 `/city-api`，函数选 `cityApi`
+   （官方文档：HTTP 访问服务目前只支持 POST，路由的「鉴权」功能还在维护中）
+4. 复制「默认域名 + 触发路径」，得到 `ALIPAY_API_URL`
+5. **安全配置 → 云函数安全配置 → 安全来源**：把网页所在域名加进去，
+   否则 H5 请求会被跨域拦（官方 FAQ 对 H5 访问云函数的说明）
+6. **微信公众平台 → 开发 → 开发设置 → 服务器域名**：把网关域名加进 `request 合法域名`
+7. **COS 防盗链白名单**：网页若搬到支付宝云静态托管，把新站点域名加进去，
+   否则图片会全部裂掉
+
+### 安全边界
+
+`EDIT_TOKEN` 写在前端代码里，能被反编译拿到；访问服务的鉴权又还在维护中。
+所以这**不是强鉴权**，只是把随手乱写挡在外面。对公开只读的个人相册够用，
+别拿这套存敏感数据。要强鉴权得等访问服务的鉴权能力，或把写操作留在有身份的通道。
+
+### 回退
+
+两个 `BACKEND` 改回 `'wechat'` 即可，数据不用动，也不需要重新部署云函数。
+
+### 一个硬门槛
+
+支付宝云访问服务的默认域名，官方文档注明「仅能支持测试使用，请勿用于线上生产」；
+微信小程序的 `request 合法域名` 又要求域名已备案。所以**真机上长期用，
+需要一个已备案的自定义域名**绑到访问服务。开发者工具里勾「不校验合法域名」可以先本地跑通，
+但那只解决调试，不解决真机。
 
 ## 更新日志
 

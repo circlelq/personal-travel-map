@@ -1,10 +1,16 @@
-// 云开发 Web SDK 的薄封装
+// 数据访问层：页面只调用 fetchAllCities / fetchCityById
 //
-// 页面只调用 fetchAllCities / fetchCityById，不用关心登录和分页。
-// SDK 本体是随页面一起部署的 assets/cloudbase.iife.js（本地打包版），
-// 不走第三方 CDN，避免外网依赖。
+// 支持两套后端，由 config.js 的 BACKEND 决定：
+//   wechat —— cloudbase js-sdk 匿名登录直读（SDK 是随页面部署的本地 IIFE）
+//   alipay —— fetch POST 到支付宝云 cityApi 云函数的 HTTP 访问服务路由
 
-import { CLOUDBASE_ENV, COLLECTION, PAGE_SIZE } from './config.js';
+import {
+  BACKEND,
+  ALIPAY_API_URL,
+  CLOUDBASE_ENV,
+  COLLECTION,
+  PAGE_SIZE,
+} from './config.js';
 import { normalizeCity } from './city.js';
 
 let appPromise = null;
@@ -38,12 +44,62 @@ async function collection() {
   return app.database().collection(COLLECTION);
 }
 
-// Web 端单次最多读 100 条，城市多了要翻页。固定按 _id 排序，
-// 否则底层返回顺序不稳定，翻页时会重复或漏记录
+// ---------------------------------------------------------------------------
+// 支付宝云：HTTP 访问服务
+// ---------------------------------------------------------------------------
+
+async function callApi(action, params = {}) {
+  if (!ALIPAY_API_URL) {
+    throw new Error('还没配置 ALIPAY_API_URL');
+  }
+
+  const res = await fetch(ALIPAY_API_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(Object.assign({ action }, params)),
+  });
+
+  if (!res.ok) {
+    throw new Error('网关返回 ' + res.status);
+  }
+
+  return unwrap(await res.json());
+}
+
+// 网关可能把云函数的返回值包在 result / body / data 里，逐层拆开
+function unwrap(value) {
+  let body = value;
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body); } catch (err) { return {}; }
+  }
+
+  for (let i = 0; i < 3; i++) {
+    if (!body || typeof body !== 'object') break;
+    if ('success' in body) break;
+    if (body.result && typeof body.result === 'object') { body = body.result; continue; }
+    if (body.data && typeof body.data === 'object') { body = body.data; continue; }
+    if (body.body && typeof body.body === 'object') { body = body.body; continue; }
+    break;
+  }
+
+  return body && typeof body === 'object' ? body : {};
+}
+
+// ---------------------------------------------------------------------------
+// 对外 API
+// ---------------------------------------------------------------------------
+
 export async function fetchAllCities() {
+  if (BACKEND === 'alipay') {
+    const res = await callApi('list');
+    return ((res && res.items) || []).map(normalizeCity).filter(Boolean);
+  }
+
   const db = await collection();
   const all = [];
 
+  // Web 端单次最多读 100 条，城市多了要翻页。固定按 _id 排序，
+  // 否则底层返回顺序不稳定，翻页时会重复或漏记录
   for (let page = 0; page < 50; page++) {
     const res = await db
       .orderBy('_id', 'asc')
@@ -60,6 +116,11 @@ export async function fetchAllCities() {
 }
 
 export async function fetchCityById(id) {
+  if (BACKEND === 'alipay') {
+    const res = await callApi('detail', { id });
+    return normalizeCity((res && res.items && res.items[0]) || null);
+  }
+
   const db = await collection();
   const res = await db.doc(id).get();
   // Web SDK 的 doc().get() 返回 { data: [文档] }（数组包一层），
@@ -68,10 +129,16 @@ export async function fetchCityById(id) {
   return normalizeCity(raw);
 }
 
-// 把 SDK 的报错翻成人话。最常见的两类是忘记开匿名登录和忘记加安全域名
+// 把 SDK 的报错翻成人话
 export function describeError(err) {
   const message = String((err && err.message) || err || '');
 
+  if (/ALIPAY_API_URL/.test(message)) {
+    return '还没填支付宝云的访问服务地址：web/assets/config.js → ALIPAY_API_URL';
+  }
+  if (/CORS|cors|Failed to fetch|Network Error|network|网关返回/i.test(message)) {
+    return '连不上支付宝云网关：检查访问服务是否开启、网页域名是否加进「云函数安全配置 → 安全来源」';
+  }
   if (/anonymous|匿名/i.test(message)) {
     return '匿名登录没开：云开发控制台 → 登录授权 → 打开「匿名登录」';
   }
@@ -80,9 +147,6 @@ export function describeError(err) {
   }
   if (/permission|权限|PERMISSION_DENIED/i.test(message)) {
     return '集合不允许读：检查 city 集合的权限是不是「所有用户可读」';
-  }
-  if (/Failed to fetch|Network Error|network/i.test(message)) {
-    return '连不上云服务，检查网络，或确认环境 ID 填对了';
   }
 
   return message || '未知错误';
