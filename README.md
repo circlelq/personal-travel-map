@@ -18,24 +18,25 @@
 ## 技术栈
 
 - 原生小程序，基础库 3.10.2
-- **小程序端**：支付宝小程序云，读写统一走 `cityApi` 云函数的 HTTP 访问服务；
-  微信云开发那套（`wx.cloud` 直读 + `updateCityPhotos` 云函数）作为回退备用，见[切换后端](#切换后端到支付宝小程序云)
-- **网页版**：仍是微信云开发（`wx.cloud` 那套在 Web SDK 下的等价实现）
-- 腾讯云 COS 存放图片（广州，桶 `city-1257850266`），两套后端共用同一份图
+- **后端**：支付宝小程序云，读写统一走 `cityApi` 云函数的 HTTP 访问服务
+  （源码 `alipay-cloud/functions/cityApi/`）。微信云开发环境已停用，代码里不再有 `wx.cloud`
+- **网页版**：纯静态，读随站点部署的 `web/cities.json` 快照，**不连任何后端**；
+  快照由 `scripts/export-cities.mjs` 从支付宝云导出，所以与小程序**不实时同步**
+- 腾讯云 COS 存放图片（广州，桶 `city-1257850266`），**与云开发环境是独立产品**，
+  环境停用后图片照常可用（防盗链白名单需含网页域名）
 
 ## 目录结构
 
 ```
 miniprogram/
-├── app.js             wx.cloud 初始化与全局逻辑
+├── app.js             全局逻辑与版本更新检查（不再初始化 wx.cloud）
 ├── app.json           页面注册与 tabBar
 ├── app.wxss           全局设计变量
-├── cloudfunctions/
-│   └── updateCityPhotos/  云函数：照片写入与管理员鉴权
+├── cloudfunctions/    历史遗留的微信云函数，前端已无调用，可手动删除
 ├── utils/
-│   ├── backend.js     后端切换开关与支付宝云 HTTP 调用封装
-│   ├── db.js          数据访问层：分页拉全量与查询条件构造（按后端分发）
-│   ├── admin.js       编辑权限与照片写入（按后端分发）
+│   ├── backend.js     支付宝云网关地址、EDIT_TOKEN 与 wx.request 封装
+│   ├── db.js          数据访问层：按 action 调 cityApi
+│   ├── admin.js       编辑权限与照片写入
 │   └── city.js        文档归一化、COS 图片地址与照片分组
 └── pages/
     ├── index/         城市列表
@@ -46,9 +47,10 @@ miniprogram/
     └── about/         关于
 template.json          新增城市的字段模板
 scripts/
-├── emas-to-cloudbase.js   EMAS 数据转成云开发能导入的 JSON Lines
+├── export-cities.mjs      从 cityApi 导出网页静态快照 web/cities.json
+├── emas-to-cloudbase.js   历史：EMAS 数据转成 JSON Lines
 └── migrate-city.js        旧格式数据迁移到新格式
-web/                       网页版，仍读微信云开发的 city 集合（与小程序已不同源），详见 web/README.md
+web/                       纯静态网页版，读 cities.json，详见 web/README.md
 alipay-cloud/
 └── functions/cityApi/     支付宝云云函数：city 集合的统一读写入口
 changeLog.md               版本记录
@@ -112,16 +114,12 @@ changeLog.md               版本记录
 
 ### 编辑权限
 
-编辑只对管理员开放，判定在云函数里做，不在客户端：
+写操作统一走 `cityApi` 云函数：客户端先调一次 `check` 问「我是不是管理员」，
+是才显示编辑入口；`update` 时云函数再比对一次 `EDIT_TOKEN`（函数环境变量，
+值与 `miniprogram/utils/backend.js` 一致）。
 
-- `city` 集合的权限是「所有用户可读，仅创建者可写」，客户端直连只读，写一律经云函数
-- 写操作走云函数 `cloudfunctions/updateCityPhotos`，它用 `cloud.getWXContext().OPENID`
-  取出调用者身份，比对云函数内的 `ADMIN_USER_IDS` 白名单后才写库。
-  云函数里的数据库操作走管理端权限，不受集合权限规则限制。
-- 首页会先问一次云函数「我是不是管理员」，不是就完全不显示编辑入口。
-
-拿到自己 openid 的办法：小程序启动后控制台会打印一行 `云开发身份 xxx isAdmin: false`，
-那串 `xxx` 就是要填进 `ADMIN_USER_IDS` 的值。同一小程序下 openid 固定，换手机不用重配。
+**这不是强鉴权**：token 写在前端代码里能被反编译拿到，只是把随手乱写挡在外面。
+对公开只读的个人相册够用，别拿这套存敏感数据。详见[安全边界](#安全边界)。
 
 ### 从旧格式迁移
 
@@ -141,57 +139,44 @@ changeLog.md               版本记录
 ## 本地运行
 
 1. 微信开发者工具导入 `miniprogram` 目录
-2. 把 `app.js` 里的 `CLOUD_ENV` 换成自己的云开发环境 ID
-3. 右键 `cloudfunctions` 目录 → 「选择想要上传的目标环境」，绑定同一个环境
-4. 右键 `cloudfunctions/updateCityPhotos` → 「上传并部署：云端安装依赖」
+2. 确认 `utils/backend.js` 里的 `ALIPAY_API_URL`、`EDIT_TOKEN` 与支付宝云函数一致
+3. 微信公众平台 → 开发 → 开发设置 → 服务器域名 → `request 合法域名` 加网关域名
+   （开发者工具里可先勾「不校验合法域名」）
 
-前端已无 npm 依赖，不需要再执行「构建 npm」。
+前端零 npm 依赖，不需要「构建 npm」，也不需要部署微信云函数。
 
-## 数据导入
+## 数据
 
-云开发控制台导入功能有两个硬性要求，缺一个就会被拒：
+城市记录存放在支付宝小程序云的 `city` 集合（当前 5 座城市 / 23 张照片）。
+字段模板见根目录 `template.json`。历史导入快照 `cloudbase-import/alipay-city.json`
+是 JSON Lines，控制台 → 数据库 → `city` 集合 → 导入时选 **Insert**；
+目录含 `_id` 与 `xsecToken`，被 `.gitignore` 有意排除，不进仓库。
 
-1. 文件后缀必须是 `.json` 或 `.csv`（`.jsonl` 不行）
-2. 内容是 **JSON Lines**：每行一个独立对象，不是 JSON 数组
+**网页版不读数据库**：`web/cities.json` 是另一份静态副本，由
+`node scripts/export-cities.mjs` 从 `cityApi` 的 `list` 导出。每次在小程序里编辑完数据，
+重跑该脚本并重新部署 `web/` 才会同步。详见 [web/README.md](web/README.md)。
 
-另外，导入会先把文件传到云存储，所以环境里至少要有一个 Bucket，
-否则会报 `No available bucket. Please create a bucket in Storage.`。
-
-从 EMAS 迁过来的数据先用脚本摊平 `{$oid}` / `{$date}`（云开发要求 `_id` 是纯字符串，
-嵌套对象会导致详情页路径变成 `[object Object]`）：
-
-```bash
-node scripts/emas-to-cloudbase.js <EMAS导出文件> -c city -o cloudbase-import
-```
-
-如果控制台始终导不进去，可以临时写一个云函数，把数据内联在函数里调用 `add()` 直接写库。
-云函数走管理端权限，不经过云存储，也不受导入格式限制，用完删掉即可。
+> 历史工具：`scripts/emas-to-cloudbase.js`（EMAS 导出转 JSON Lines，摊平 `$oid`/`$date`）
+> 与 `scripts/migrate-city.js`（旧格式迁移）现在只在整理老备份时用得上。
 
 ## 网页版
 
-除了小程序，仓库里还有一份**纯静态网页**（`web/`），用 `@cloudbase/js-sdk` 直连
-**微信云开发**的 `city` 集合。小程序端已切到支付宝小程序云（见[切换后端](#切换后端到支付宝小程序云)），
-所以**两边的数据现在不同步**：网页版停留在 2026-11-24 迁移前的那份快照，
-小程序里新编辑的照片只在支付宝云里。
+`web/` 是一份**纯静态**网页，两个页面：
 
 | 页面 | 说明 |
 | --- | --- |
 | `web/index.html` | 全部城市，按最近到访排序的瀑布流 |
 | `web/city.html?id=城市ID` | 城市详情：封面、概览、按景点分组的照片、全屏看图 |
 
-它不是在浏览器里跑小程序，网页版本身也没有独立服务进程：页面用 `@cloudbase/js-sdk` 直接连微信云开发数据库，
-照片分组的逻辑从 `miniprogram/utils/city.js` 整个搬到了 `web/assets/city.js`
-（**两边必须同源**，改逻辑时记得同步，否则小程序和网页会渲染出不一样的结果）。
-图片继续走 COS，没做任何迁移。
+数据来自随站点一起部署的 `web/cities.json`，不连任何后端、不需要 SDK、匿名登录、
+Web 安全域名，也不存在 CORS 问题。照片分组逻辑从 `miniprogram/utils/city.js` 搬到
+`web/assets/city.js`（**两边必须同源**，改逻辑要同步）；图片仍走 COS。
 
-网页端**只读**，写操作仍然只能通过小程序走，`EDIT_TOKEN` 通道已预留。
+**与小程序不实时同步**：小程序改了数据，网页要重跑 `node scripts/export-cities.mjs`
+再部署一次才会更新。这是静态化换来的代价，好处是腾讯云云开发环境停用后网页照常能开，
+也不用续费、配跨域、维护云函数。
 
-上线前要在云开发控制台做两件事，缺一件页面就读不到数据：
-
-1. **身份认证 → 登录方式 → 打开「匿名登录」**：网页没有账号体系，用匿名身份换一个临时凭证读库
-2. **环境配置 → 安全来源 → Web 安全域名**：把访问域名加进白名单，本地调试加 `localhost:4173`
-
-本地预览（ES Module 不能用 `file://` 打开，必须走 http）：
+本地预览（ES Module / `fetch` 不能用 `file://`，必须走 http）：
 
 ```bash
 cd web
@@ -199,52 +184,43 @@ python3 -m http.server 4173
 # 打开 http://localhost:4173
 ```
 
-部署到 CloudBase 静态网站托管：在文件管理里上传 `web/` **目录里面的内容**
-（`index.html`、`city.html`、`assets/`），不要把 `web` 这个文件夹本身传上去，
-否则站点根目录会多一层，页面引用的 `/assets/*` 全部 404。索引文件保持默认的 `index.html`。
-更多细节见 [web/README.md](web/README.md)。
+**部署**：原 `*.tcloudbaseapp.com` 静态托管属于云开发环境，会随环境一起停用，
+必须换托管。推荐用保留的 COS 桶开静态网站，或 Gitee Pages / 任意静态托管，
+把 `web/` **目录里面的内容**（含 `cities.json`）传上去，不要把 `web` 文件夹本身传上去。
+换域名后把新域名加进 COS 防盗链白名单，否则图片全部 403。完整步骤见
+[web/README.md](web/README.md)。
 
-> 默认给的 `*.tcloudbaseapp.com` 域名只适合自己看：浏览器首次访问会先弹一个「开发测试」风险提示页，
-> 点「确定访问」后才进页面；官方文档也明确写了生产环境用默认域名可能因流量触发风控被关停。
-> 要长期对外，得绑定**已备案的自定义域名**。
+顺序建议：先在新托管上实测出 5 座城市，再停用云开发环境，中间留个回退。
 
-## 切换后端到支付宝小程序云
+## 支付宝云后端
 
-代码里有两套后端，**当前状态（2026-11-24）**：
+支付宝云的 NoSQL 不支持端上直连，小程序读写统一 POST 到云函数
+`cityApi`（`alipay-cloud/functions/cityApi/`），按 `action` 分发
+`list / detail / byName / search / check / update`。分页查询、搜索正则、
+参数校验都在云函数里；搜索规则与 `miniprogram/utils/city.js` 的
+`buildCityQueries` 保持同源，改一边要同步另一边。
+页面代码不用感知后端，`normalizeCity` 和照片分组逻辑两端共用同一套。
 
-| 端 | 文件 | `BACKEND` | 读的是 |
-|---|---|---|---|
-| 小程序 | `miniprogram/utils/backend.js` | `'alipay'` | 支付宝小程序云 `cityApi` 云函数 |
-| 网页版 | `web/assets/config.js` | `'wechat'` | 微信云开发 `city` 集合 |
-
-也就是说**两边的数据已经不再同步**：小程序里编辑的照片写进支付宝云，网页版仍读微信云那份旧数据。网页版暂不迁移，所以 `cloudbase.iife.js` 还得留着。要把网页版也切过去，改 `web/assets/config.js` 的两个值即可。
-
-微信云开发时小程序端直读 `city` 集合；**支付宝小程序云的 NoSQL 不支持端上直连**，
-读和写统一 POST 到云函数 `cityApi`（`alipay-cloud/functions/cityApi/`），按 `action`
-分发 `list / detail / byName / search / check / update`。原先散在 `utils/db.js` 的
-分页查询和 `updateCityPhotos` 的参数校验都搬到了这个云函数里；搜索的正则规则与
-`utils/city.js` 的 `buildCityQueries` 保持一致，改一边要同步另一边。
-页面代码不用感知后端，`normalizeCity` 和照片分组逻辑两边完全没动。
+**网页版不经过这个网关**：它读 `web/cities.json` 静态快照（见上），
+所以不存在跨域 / 安全来源配置。
 
 ### 数据
 
-`cloudbase-import/alipay-city.json` 是从微信云数据库实时导出的最新快照（JSON Lines，
-5 座城市、含后来编辑的 `spot`）。这是**本地产物，不进仓库**——目录含 `_id` 与
-`xsecToken`，被 `.gitignore` 有意排除。控制台 → 数据库 → `city` 集合 → 导入，选 **Insert**。
+城市记录放在支付宝云 `city` 集合（5 座城市 / 23 张照片）。历史导入快照
+`cloudbase-import/alipay-city.json` 是 JSON Lines，控制台导入选 **Insert**；
+目录含 `_id` 与 `xsecToken`，被 `.gitignore` 排除。旧的 `city.1.json`
+没有 `spot` 字段，已过时。
 
-文件保留了原 `_id`（24 位字符串），详情页链接不会失效。若导入报主键类型冲突，
-把每行的 `_id` 删掉让平台重新生成即可——列表会返回新 id，功能不受影响。
-旧的 `cloudbase-import/city.1.json` 是迁移初期的快照，**没有 `spot` 字段**，别用它。
-
-**注意 `_id` 会被改形态**：支付宝云导入时把 24 位十六进制字符串自动转成了 ObjectId，
-控制台「测试」里看到的是 `map[$oid:67724cd33d029c4584001322]` 这样的字符串，
-不再是导入文件里的纯 24 位。`cityApi` 的 `byId` 用 `idCore()` 抽出 24 位核心值比对，
-两种形态互相查都能命中，**不需要为此重新导入数据**；前端链接直接用列表返回的 `_id` 即可。
+**`_id` 形态**：支付宝云把 24 位十六进制主键转成了 ObjectId，SDK 读回来是
+`map[$oid:67724cd33d029c4584001322]`，不再是导入文件里的纯 24 位。
+`cityApi` 的 `byId` 用 `idCore()` 抽核心值比对，两种形态互查都能命中，
+不必重新导入；小程序链接直接用列表返回的 `_id`。网页快照则由
+`scripts/export-cities.mjs` 统一归一成纯 24 位字符串，链接更干净。
 
 ### 部署状态与复现步骤
 
 **已完成**：数据导入（5 座城市）、`cityApi` 云函数部署与发布、`EDIT_TOKEN` 环境变量、
-访问服务 HTTP 路由、微信 `request 合法域名` 白名单、体验版 1.6.2 上传。网关实测值：
+访问服务 HTTP 路由、微信 `request 合法域名` 白名单、体验版上传。网关实测值：
 
 ```text
 ALIPAY_API_URL = https://env-00jy72osv4i5.dev-hz.cloudbasefunction.cn/city-api
@@ -260,7 +236,10 @@ EDIT_TOKEN     = dfaefqewfsa        （云函数环境变量，前端同值）
 保存成功。依据：域名是 `cloudbasefunction.cn` 的子域，主域属支付宝云、已 ICP 备案
 （uniCloud 官方文档明确写「使用 uniCloud 后开发者不再需要自己购买、备案域名，直接把云厂商域名填进小程序后台即可」），
 备案按主域算、子域通用；该域名 TLS 证书由 DigiCert 签发、SAN 覆盖、`SSL certificate verify ok`。
-下面的「不备案的备选路径」本次**没有用上**，留作以后域名策略变化时参考。
+
+> 腾讯云云开发环境已停用，小程序端不再依赖它：代码里已无 `wx.cloud`，
+> 只剩 `wx.request` 走支付宝云网关。1.6.3 只删了死代码，功能不变，
+> 需要时重新上传一次体验版即可。
 
 以下为复现步骤：
 
@@ -285,20 +264,12 @@ EDIT_TOKEN     = dfaefqewfsa        （云函数环境变量，前端同值）
 5. 复制「默认域名 + 触发路径」，得到 `ALIPAY_API_URL`（本次即上面那个值）
 6. **微信公众平台 → 开发 → 开发设置 → 服务器域名**：把网关域名加进 `request 合法域名`
    —— 已实测保存成功，主域已备案无需自己备案；填域名即可，不要带路径或端口
-7. （网页版不迁移，以下两步本次不需要）安全配置 → 云函数安全配置 → 安全来源加网页域名；
-   COS 防盗链白名单加新站点域名。哪天把网页版也切过去，这两步必须补上，否则 H5 被跨域拦、图片全裂
 
 ### 安全边界
 
 `EDIT_TOKEN` 写在前端代码里，能被反编译拿到；访问服务的鉴权又还在维护中。
 所以这**不是强鉴权**，只是把随手乱写挡在外面。对公开只读的个人相册够用，
 别拿这套存敏感数据。要强鉴权得等访问服务的鉴权能力，或把写操作留在有身份的通道。
-
-### 回退
-
-把 `miniprogram/utils/backend.js` 的 `BACKEND` 改回 `'wechat'` 即可，数据不用动，
-也不需要重新部署云函数。注意回退后小程序读的是微信云那份旧数据，
-迁移后在支付宝云里做的编辑不会带过去。
 
 ### 两个不同的限制，别混在一起
 
@@ -308,24 +279,6 @@ EDIT_TOKEN     = dfaefqewfsa        （云函数环境变量，前端同值）
 **② 能不能长期稳定对外**：支付宝云自己把访问服务的默认域名标注为
 「仅能支持测试使用，请勿用于线上生产」——这是平台政策风险（流量风控、域名可能回收），
 跟备案无关。自己一个人看没问题；要长期公开分享，最终仍需绑自定义域名（那才要 ICP 备案）。
-
-### 不备案的备选路径（本次未用，留作参考）
-
-按代价从小到大：
-
-1. **开发者工具 / 体验版调试**：勾选「不校验合法域名」，或手机体验版打开调试模式。
-   只解决调试与个人自用，正式版和分享给别人都不行。
-2. **微信云函数做中转**（不备案且正式版可用的唯一稳妥解）：小程序端改回
-   `wx.cloud.callFunction` —— 这是微信内部通道，**不受合法域名约束**；云函数里用
-   `https.request` 转发到支付宝云网关 —— 服务端发请求没有小程序域名白名单这回事，
-   微信云函数默认可访问公网。现成的 `updateCityPhotos` 可改造成 `cityProxy`。
-   代价：保留微信云开发环境（网页版本来也在用）、多一跳、`backend.js` 要改。
-3. **换用支付宝云官方 callFunction 通道**：官方文档明确列出
-   `{spaceId}.api-hz.cloudbasefunction.cn` 可填进合法域名。若 `dev-hz` 被拒而 `api-hz` 能加，
-   可换通道，但要引 `@alipay/faas-web-sdk` 并配 secretId/secretKey，改造量比 2 大。
-
-**明确不行**：`web-view`（业务域名要求更严，个人主体也不开放）、`connectSocket`
-（socket 合法域名同样要备案）、改 DNS / 用 IP / URL 里带路径（域名是平台发的，控制不了）。
 
 ## 更新日志
 

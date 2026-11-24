@@ -1,5 +1,33 @@
 # Change Log
 
+## 1.6.3
+
+1. **网页版改为纯静态（方案 B）**：停用腾讯云云开发环境后网页仍能打开。
+   `web/assets/cloud.js` 不再用 `@cloudbase/js-sdk` 匿名登录直读，改成 `fetch`
+   随站点部署的 `web/cities.json`；`config.js` 只剩一个 `CITIES_URL`；
+   两个 HTML 删掉 `cloudbase.iife.js` 的 `<script>`。首页 / 详情页代码零改动，
+   `fetchAllCities` / `fetchCityById` 签名保持一致。
+2. 新增 `scripts/export-cities.mjs` 与 `web/cities.json`：脚本 POST 到支付宝云
+   `cityApi` 的 `list` 导出快照，把 `map[$oid:xxx]` 形态的 `_id` 归一成纯 24 位，
+   剥掉含 `xsecToken` 的 `links`（不进公开仓库），并校验每条记录的 `_id/name/photos`；
+   列表为空时中止，不会用空数据覆盖旧快照。当前快照 5 座城市 / 23 张照片。
+   **网页与小程序不再实时同步**：小程序编辑后要重跑脚本 + 重新部署 `web/`。
+3. 清理微信云开发代码：`app.js` 去掉 `CLOUD_ENV` 与 `wx.cloud.init`；
+   `utils/backend.js` 去掉 `BACKEND` 开关与 `isAlipay()`；`utils/db.js`、`admin.js`
+   去掉端上直读 / `callFunction` 死分支，统一走 `alipayCall`。页面行为不变。
+4. 关于页版本升到 v1.6.3，开源仓库地址从 GitHub 改成 Gitee（仓库现已只推 Gitee）。
+5. 文档同步：根 README 的技术栈、目录、编辑权限、本地运行、数据、网页版与后端章节
+   重写；`web/README.md` 重写为静态化说明，含数据刷新流程与部署步骤。
+   **部署要点**：`*.tcloudbaseapp.com` 静态托管随云开发环境一起停用，网页需换托管
+   （推荐用保留的 COS 桶开静态网站，或 Gitee Pages / 任意静态托管）；换域名后把
+   新域名加进 COS 防盗链白名单，否则图片 403。停环境前先在新托管实测。
+6. 本地验证：`web/` 全部资源 HTTP 200；5 城 23 张照片经 `normalizeCity` / `groupPhotos`
+   归一化与分组正常；COS 封面带 `localhost:4173` Referer 返回 200、空 Referer 403
+   （防盗链仍生效）；所有改动文件语法检查通过。
+
+> 遗留：`web/assets/cloudbase.iife.js`（769 KB）与 `miniprogram/cloudfunctions/`
+> 已无任何引用。本次删除文件被环境权限规则拦下，留在仓库里不影响运行，可手动删除。
+
 ## 1.6.2
 
 1. **小程序端正式切到支付宝小程序云**：`miniprogram/utils/backend.js` 的 `BACKEND`

@@ -10,8 +10,10 @@ server/*.zip
 # 支付宝云 cityApi 部署包，含 node_modules（3.6 MB），不进仓库
 alipay-cloud/*.zip
 
-# 导入云开发用的临时产物
+# 导入云开发用的临时产物（含 _id / xsecToken）
 cloudbase-import/
+
+# 网页版静态快照 web/cities.json 必须入库：页面直接读它，不要加进忽略规则
 
 # 一次性灌数据的云函数，里面内联了整份城市数据，用完即删、不进仓库
 miniprogram/cloudfunctions/seedCity/

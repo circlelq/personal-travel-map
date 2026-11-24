@@ -1,152 +1,75 @@
 // 数据访问层：页面只调用 fetchAllCities / fetchCityById
 //
-// 支持两套后端，由 config.js 的 BACKEND 决定：
-//   wechat —— cloudbase js-sdk 匿名登录直读（SDK 是随页面部署的本地 IIFE）
-//   alipay —— fetch POST 到支付宝云 cityApi 云函数的 HTTP 访问服务路由
+// 网页版已静态化：数据来自随站点一起部署的 web/cities.json 快照，
+// 不连任何后端、不需要 SDK、不需要匿名登录与跨域配置。
+// 快照由 scripts/export-cities.mjs 从支付宝云 cityApi 的 list 导出；
+// 每次在小程序里编辑完数据，重跑该脚本并重新部署 web/ 才会同步。
 
-import {
-  BACKEND,
-  ALIPAY_API_URL,
-  CLOUDBASE_ENV,
-  COLLECTION,
-  PAGE_SIZE,
-} from './config.js';
+import { CITIES_URL } from './config.js';
 import { normalizeCity } from './city.js';
 
-let appPromise = null;
+// 首页和详情页共用一次读取；失败时清掉缓存，允许刷新重试
+let snapshotPromise = null;
 
-// 匿名登录只需要做一次，多个页面模块共用同一个 promise
-function getApp() {
-  if (appPromise) return appPromise;
+function loadSnapshot() {
+  if (snapshotPromise) return snapshotPromise;
 
-  appPromise = (async () => {
-    const app = window.cloudbase.init({ env: CLOUDBASE_ENV });
-    const auth = app.auth({ persistence: 'local' });
-
-    const state = await auth.getLoginState();
-    if (!state) {
-      // 两个版本的 API 都兼容一下：老版是 anonymousAuthProvider().signIn()
-      if (typeof auth.signInAnonymously === 'function') {
-        await auth.signInAnonymously();
-      } else {
-        await auth.anonymousAuthProvider().signIn();
-      }
+  snapshotPromise = (async () => {
+    const res = await fetch(CITIES_URL, { cache: 'no-cache' });
+    if (!res.ok) {
+      throw new Error('读取 cities.json 失败：HTTP ' + res.status);
     }
 
-    return app;
-  })();
+    const data = await res.json();
+    const rows = data && Array.isArray(data.cities) ? data.cities : null;
+    if (!rows) {
+      throw new Error('cities.json 格式不对：缺 cities 数组');
+    }
 
-  return appPromise;
-}
-
-async function collection() {
-  const app = await getApp();
-  return app.database().collection(COLLECTION);
-}
-
-// ---------------------------------------------------------------------------
-// 支付宝云：HTTP 访问服务
-// ---------------------------------------------------------------------------
-
-async function callApi(action, params = {}) {
-  if (!ALIPAY_API_URL) {
-    throw new Error('还没配置 ALIPAY_API_URL');
-  }
-
-  const res = await fetch(ALIPAY_API_URL, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(Object.assign({ action }, params)),
+    return rows.map(normalizeCity).filter(Boolean);
+  })().catch(err => {
+    snapshotPromise = null;
+    throw err;
   });
 
-  if (!res.ok) {
-    throw new Error('网关返回 ' + res.status);
-  }
-
-  return unwrap(await res.json());
-}
-
-// 网关可能把云函数的返回值包在 result / body / data 里，逐层拆开
-function unwrap(value) {
-  let body = value;
-  if (typeof body === 'string') {
-    try { body = JSON.parse(body); } catch (err) { return {}; }
-  }
-
-  for (let i = 0; i < 3; i++) {
-    if (!body || typeof body !== 'object') break;
-    if ('success' in body) break;
-    if (body.result && typeof body.result === 'object') { body = body.result; continue; }
-    if (body.data && typeof body.data === 'object') { body = body.data; continue; }
-    if (body.body && typeof body.body === 'object') { body = body.body; continue; }
-    break;
-  }
-
-  return body && typeof body === 'object' ? body : {};
+  return snapshotPromise;
 }
 
 // ---------------------------------------------------------------------------
-// 对外 API
+// 对外 API（签名与原来的云版本保持一致，home.js / detail.js 不用改）
 // ---------------------------------------------------------------------------
 
 export async function fetchAllCities() {
-  if (BACKEND === 'alipay') {
-    const res = await callApi('list');
-    return ((res && res.items) || []).map(normalizeCity).filter(Boolean);
-  }
-
-  const db = await collection();
-  const all = [];
-
-  // Web 端单次最多读 100 条，城市多了要翻页。固定按 _id 排序，
-  // 否则底层返回顺序不稳定，翻页时会重复或漏记录
-  for (let page = 0; page < 50; page++) {
-    const res = await db
-      .orderBy('_id', 'asc')
-      .skip(page * PAGE_SIZE)
-      .limit(PAGE_SIZE)
-      .get();
-
-    const rows = (res && res.data) || [];
-    rows.forEach(item => all.push(normalizeCity(item)));
-    if (rows.length < PAGE_SIZE) break;
-  }
-
-  return all.filter(Boolean);
+  // 给一份副本：首页会就地 sort，别污染缓存里的顺序
+  return (await loadSnapshot()).slice();
 }
 
 export async function fetchCityById(id) {
-  if (BACKEND === 'alipay') {
-    const res = await callApi('detail', { id });
-    return normalizeCity((res && res.items && res.items[0]) || null);
-  }
-
-  const db = await collection();
-  const res = await db.doc(id).get();
-  // Web SDK 的 doc().get() 返回 { data: [文档] }（数组包一层），
-  // 和小程序 SDK 直接返回对象不一样，这里统一拆开
-  const raw = res && Array.isArray(res.data) ? res.data[0] : res && res.data;
-  return normalizeCity(raw);
+  const cities = await loadSnapshot();
+  const key = coreId(id);
+  return cities.find(city => coreId(city._id) === key) || null;
 }
 
-// 把 SDK 的报错翻成人话
+// 老链接里的 id 可能还是支付宝云那种 map[$oid:xxx] 形态，
+// 快照里已归一成纯 24 位字符串，两边都抽核心值比对即可命中
+function coreId(value) {
+  if (value && typeof value === 'object' && value.$oid) {
+    return String(value.$oid).toLowerCase();
+  }
+  const s = String(value == null ? '' : value);
+  const m = s.match(/[0-9a-f]{24}/i);
+  return (m ? m[0] : s).toLowerCase();
+}
+
+// 把读快照的报错翻成人话
 export function describeError(err) {
   const message = String((err && err.message) || err || '');
 
-  if (/ALIPAY_API_URL/.test(message)) {
-    return '还没填支付宝云的访问服务地址：web/assets/config.js → ALIPAY_API_URL';
+  if (/Failed to fetch|NetworkError|network|Load failed/i.test(message)) {
+    return '读不到 cities.json：确认它和 index.html 在同一层目录，并通过 http 打开（ES Module 不能用 file:// 双击打开）';
   }
-  if (/CORS|cors|Failed to fetch|Network Error|network|网关返回/i.test(message)) {
-    return '连不上支付宝云网关：检查访问服务是否开启、网页域名是否加进「云函数安全配置 → 安全来源」';
-  }
-  if (/anonymous|匿名/i.test(message)) {
-    return '匿名登录没开：云开发控制台 → 登录授权 → 打开「匿名登录」';
-  }
-  if (/domain|域名|origin/i.test(message)) {
-    return '当前域名不在白名单里：云开发控制台 → 安全配置 → Web 安全域名';
-  }
-  if (/permission|权限|PERMISSION_DENIED/i.test(message)) {
-    return '集合不允许读：检查 city 集合的权限是不是「所有用户可读」';
+  if (/cities\.json|HTTP 404|格式不对/i.test(message)) {
+    return '快照缺失或格式不对：重新运行 node scripts/export-cities.mjs 生成 web/cities.json，再部署 web/';
   }
 
   return message || '未知错误';

@@ -1,7 +1,7 @@
 //app.js
-
-// 微信云开发。env 换成你在云开发控制台建的环境 ID
-const CLOUD_ENV = 'cloud1-d3g2jsmt2f7b64682';
+//
+// 数据读写统一走支付宝小程序云的 cityApi 云函数（详见 utils/backend.js）。
+// 微信云开发已停用，因此不再初始化 wx.cloud，也不需要云开发环境 ID。
 
 App({
   onLaunch: async function () {
@@ -9,18 +9,6 @@ App({
 
     wx.showShareMenu({
       menus: ['shareAppMessage', 'shareTimeline'],
-    });
-
-    if (!wx.cloud) {
-      console.error('当前基础库不支持云开发，请在开发者工具里把基础库调到 2.2.3 以上');
-      return;
-    }
-
-    // 云开发不需要显式登录：callFunction 自带调用者的 OPENID，
-    // 云函数里用 cloud.getWXContext() 就能拿到，页面直接发请求即可
-    wx.cloud.init({
-      env: CLOUD_ENV,
-      traceUser: true,
     });
   },
 

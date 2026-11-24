@@ -1,42 +1,46 @@
-# 旅行地图 · 网页版
+# 旅行地图 · 网页版（纯静态）
 
-小程序同一个数据（`city` 集合）的网页版。数据与小程序实时共享，没有第二份副本：
-在小程序里改一座城市的照片，网页刷新就能看到，反之也一样。
+小程序同一份城市数据的网页版，采用**静态快照**方案：数据放在随站点一起部署的
+`web/cities.json`，页面直接读它，不连任何数据库、云函数或 SDK。
 
-- `index.html` — 全部城市，按最近到访排序的瀑布流
-- `city.html?id=城市ID` — 城市详情，封面 + 概览 + 按景点分组的照片
+- 腾讯云**云开发环境已停用**，网页不受影响：不需要环境 ID、匿名登录、Web 安全域名，
+  也不存在 CORS 问题
+- 图片仍在腾讯云 COS 桶 `city-1257850266`，那是**独立产品**，环境停用后照常可用；
+  防盗链白名单要包含网页所在域名
+- **数据不实时**：小程序里编辑照片后网页不会自动变，要重跑导出脚本并重新部署一次
 
-图片继续走腾讯云 COS，不在云开发里，**没做任何迁移**。
+## 页面
 
----
+| 页面 | 说明 |
+| --- | --- |
+| `index.html` | 全部城市，按最近到访排序的瀑布流 |
+| `city.html?id=城市ID` | 城市详情：封面、概览、按景点分组的照片、全屏看图 |
 
-## 开通前必须先做 3 件事
+## 目录结构
 
-这三步在浏览器里点几下就好，但跳过任何一步页面都会报错。
+```
+web/
+├── index.html        首页
+├── city.html         城市详情页
+├── cities.json       ← 网页的全部数据，必须和 index.html 同一层、随站点部署
+├── assets/
+│   ├── config.js     只有一个配置：CITIES_URL
+│   ├── cloud.js      读 cities.json、归一化、按 id 查找
+│   ├── city.js       文档归一化、COS 图片地址、照片分组（与小程序同源）
+│   ├── home.js       首页逻辑
+│   ├── detail.js     详情页逻辑
+│   ├── style.css     样式
+│   └── cloudbase.iife.js   历史遗留，页面已不引用，可手动删除
+└── README.md
+scripts/export-cities.mjs   从支付宝云网关重新导出 cities.json
+```
 
-**1. 云开发控制台 → 登录授权 → 打开「匿名登录」**
-
-网页没有任何账号体系，靠匿名登录换取一个临时身份去读数据库。
-
-**2. 安全配置 → Web 安全域名 → 加上访问域名**
-
-本地预览加 `localhost:4173`，线上用实际域名（比如 `xxx.tcloudbaseapp.com`）。
-不在白名单里的来源会被判为非法来源，浏览器里看到的现象是 `Failed to fetch`。
-
-> 如果加了还是连不上，多半是套餐限制：有反馈称「按量计费」档不支持自定义安全域名，
-> 需要升级到个人版。
-
-**3. 确认 `city` 集合的权限是「所有用户可读」**
-
-小程序和网页读的是同一个集合，小程序那边已经在用这个权限了，一般不用动。
-
-环境 ID 写在 `assets/config.js` 里。它不是密钥——所有读写都受集合权限约束，放在前端无害。
-
----
+`city.js` 的归一化与照片分组逻辑是从 `miniprogram/utils/city.js` 搬过来的，
+**两边必须同源**，改逻辑时记得同步，否则小程序和网页会渲染出不一样的结果。
 
 ## 本地预览
 
-ES module 不能通过 `file://` 打开（浏览器的 CORS 限制），必须走 http：
+ES Module 和 `fetch` 都不能通过 `file://` 打开（浏览器 CORS 限制），必须走 http：
 
 ```bash
 cd web
@@ -44,84 +48,80 @@ python3 -m http.server 4173
 # 打开 http://localhost:4173
 ```
 
-改端口的话记得同步改安全域名白名单。
+`localhost:4173` 已经在 COS 防盗链白名单里，图片能正常显示（裸访问仍是 403）。
 
----
+## 数据刷新（每次在小程序里编辑后）
+
+```bash
+node scripts/export-cities.mjs
+```
+
+脚本 POST 到支付宝云 `cityApi` 的 `list`，把数据写成 `web/cities.json`，然后**重新部署 `web/`**。
+它会做三件事：
+
+1. 把 `map[$oid:xxx]` 形态的 `_id` 归一成纯 24 位字符串，网页链接干净、查找也简单
+2. 剥掉 `links`（含小红书 `xsecToken` 访问凭据，不进公开仓库），网页本来也不展示外链
+3. 校验每条记录都有 `_id` / `name` / `photos`；列表为空时**中止而不覆盖**旧快照
+
+只读 `list`，不需要 `EDIT_TOKEN`。快照里的 `generatedAt` 是导出时间，想确认数据新旧看这个字段。
+换网关地址时用 `node scripts/export-cities.mjs https://新网关/city-api`。
+
+> 网页版**只读**，写操作仍只能在小程序里做。这是静态化唯一的代价，
+> 换来的是「不用续费、不用配跨域、不用管环境在不在」——个人相册低频更新完全够用。
 
 ## 部署
 
-静态托管免费额度是 5GB 存储 + 5GB 月流量，这点页面用不完。
+原来的 `*.tcloudbaseapp.com` 静态托管属于腾讯云**云开发环境**，会随环境一起停用，
+所以网页必须换一个不依赖该环境的托管。把 `web/` **目录里面的内容**
+（`index.html`、`city.html`、`cities.json`、`assets/`）整个传上去，
+**不要把 `web` 这个文件夹本身传上去**，否则站点根目录多一层、`./assets/*` 全部 404。
 
-```bash
-npm i -g @cloudbase/cli
-cloudbase login
+### 推荐：用保留下来的 COS 桶开静态网站
 
-# 把整个 web 目录传上去
-cloudbase hosting deploy ./ -e cloud1-d3g2jsmt2f7b64682
-```
+图片桶 `city-1257850266` 还在，直接拿它托管网页最省事，也和图片同源：
 
-传完控制台会给一个默认域名 `https://xxx.tcloudbaseapp.com`，**免备案直接可访问**。
+1. COS 控制台 → `city-1257850266` → 基础配置 → **静态网站** → 开启，索引文档填 `index.html`
+2. 记下控制台给的静态网站访问域名，形如
+   `https://city-1257850266.cos-website.ap-guangzhou.myqcloud.com`（以实际给出的为准）
+3. 把 `web/` 内容上传到桶根目录。桶里原有的 `头像/`、`预览图/`、`原图/` 是图片前缀，
+   与网页文件不冲突；用 COS 控制台、coscli 或腾讯云 CLI 上传都行
+4. **COS 防盗链白名单加上第 2 步的域名**（内容分发 / 访问控制 → 防盗链）。
+   现有白名单里的 `servicewechat.com`、`localhost:4173`、`127.0.0.1:4173` 保留即可；
+   空 Referer 保持关闭，裸访问仍应 403。换托管后这一步是唯一必做的，
+   否则 HTML 能打开但所有图片 403
+5. 浏览器打开静态网站域名，确认首页出 5 座城市、点进详情图片不裂
 
-也可以在控制台的「静态网站托管」里手动上传文件，效果一样。
+> 若控制台提示默认域名仅用于测试、要求绑定自定义域名才能长期对外，
+> 绑自有域名需要 ICP 备案；自己看或临时分享一般不用走到这一步。以控制台提示为准。
 
-### 关于域名
+### 其它托管（任选其一，同样是传 `web/` 内容）
 
-默认域名官方标注用于开发测试，有访问频率限制，控制台也会提示有效期。要长期对外：
-买域名 → ICP 备案 → 在 CloudBase 里绑定自定义域名。备案要求环境是个人版及以上、
-剩余有效期 > 6 个月，并开启「云托管固定 IP」。
+- **Gitee Pages**：仓库已在 Gitee，开启 Pages 后得到
+  `https://circlelq.gitee.io/personal-travel-map`，需要实名认证。
+  页面用的是相对路径，放在子路径下也能正常工作
+- **支付宝云静态托管**：有免费配额与测试域名，但社区反馈免费配额需隔一两个月
+  去控制台续期，不是完全免维护
+- **任意静态托管 / 自建 nginx**：纯静态文件，没有特殊要求
 
----
+换托管后把新域名加进 COS 防盗链白名单即可，其它代码都不用改。
 
-## 目录结构
+### 停环境前的顺序
 
-```
-web/
-├── index.html              首页
-├── city.html               城市详情页
-├── assets/
-│   ├── config.js           环境 ID 与集合名
-│   ├── city.js             文档归一化与图片地址（与小程序同源，改动需同步）
-│   ├── cloud.js            Web SDK 封装：登录、分页、错误翻译
-│   ├── home.js             首页逻辑
-│   ├── detail.js           详情页逻辑
-│   ├── style.css           样式（配色沿用小程序的 --brand 等变量）
-│   └── cloudbase.iife.js   云开发 Web SDK 的本地打包产物
-└── README.md
-```
+1. 先按上面把网页部署到新托管，浏览器实测首页 + 详情 + 图片
+2. 再停用 / 销毁腾讯云云开发环境
 
----
+中间旧站还能当回退余地，别反过来。
 
-## 关于 cloudbase.iife.js
+## 历史遗留（可手动删除）
 
-`@cloudbase/js-sdk` 从 v3 起只有 ESM 构建，且依赖里带着裸模块名，浏览器不能直接加载；
-v2 的 dist 同理。国内访问 unpkg / jsdelivr 也不稳。所以把它**预先打包成一个 IIFE 文件**，
-随页面一起部署：挂载全局 `cloudbase`，零外部依赖，加载也快。
+- `web/assets/cloudbase.iife.js`：早期 `@cloudbase/js-sdk` 的本地打包产物（约 769 KB），
+  两个 HTML 已不再引用，页面运行完全不依赖它
+- `miniprogram/cloudfunctions/`：微信云开发时代的云函数，前端已无任何调用
 
-需要升级或重新生成时：
-
-```bash
-mkdir -p /tmp/sdkbuild && cd /tmp/sdkbuild
-npm init -y && npm i esbuild @cloudbase/js-sdk@2.32.0
-printf "import cloudbase from '@cloudbase/js-sdk';\nglobalThis.cloudbase = cloudbase;\n" > entry.js
-npx esbuild entry.js --bundle --format=iife --minify --target=es2018 \
-  --platform=browser --legal-comments=none \
-  --outfile=本仓库/web/assets/cloudbase.iife.js
-```
-
-已经过冒烟测试：bundle 能正常执行，`cloudbase.init().database().collection().get()`
-和 `auth.signInAnonymously()` 均可用。
-
----
+本次删除文件被环境权限规则拦下，所以它们留在仓库里，不影响运行，也不再被加载。
 
 ## 这版刻意没做的
 
-以下功能都容易加，先确认要不要做再说：
-
-- **搜索**：需要在每条输入框加防抖，`buildCityQueries` 那套逻辑从 `miniprogram/utils/city.js`
-  移植过来就能用
-- **地图**：用高德 JS API，坐标是 GCJ-02，和小程序的 `<map>` 组件一致，不用转换；
-  需要先申请一个 Web 端 Key
-- **编辑**：网页端没有管理员身份，不能复用小程序的 openid 白名单。要做的话得给
-  `updateCityPhotos` 云函数加一条 token 通道（`EDIT_TOKEN` 的位置已经预留了）
-
-另外详情页目前不显示「位置」区块——`locations` 数据已经在返回里了，等地图一起做。
+- **搜索 / 地图 / 编辑**：网页只读，写操作仍只能在小程序里做
+- **外链（B 站 / 小红书）**：快照里剥掉了 `links`，网页不展示
+- 详情页暂不显示「位置」区块——`locations` 数据已在快照里，等地图一起做

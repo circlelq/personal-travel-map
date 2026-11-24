@@ -24,13 +24,13 @@
       <view class="row-main">
         <view class="row-label">当前版本</view>
       </view>
-      <view class="row-value">v1.6.2</view>
+      <view class="row-value">v1.6.3</view>
     </view>
     <view class="divider"></view>
     <view class="row">
       <view class="row-main">
         <view class="row-label">开源仓库</view>
-        <view class="row-value">github.com/circlelq/personal-travel-map</view>
+        <view class="row-value">gitee.com/circlelq/personal-travel-map</view>
       </view>
       <view class="row-action" bindtap="copy5">复制</view>
     </view>

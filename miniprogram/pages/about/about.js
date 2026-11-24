@@ -25,7 +25,7 @@ Page({
 
   copy5: function () {
     wx.setClipboardData({
-      data: 'https://github.com/circlelq/personal-travel-map',
+      data: 'https://gitee.com/circlelq/personal-travel-map',
     })
   }
 })

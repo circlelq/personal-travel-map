@@ -1,29 +1,22 @@
-// 后端切换开关
+// 后端配置：小程序端统一走支付宝小程序云
 //
-// 目前支持两套：
-//   'wechat' —— 微信云开发，小程序端直读 city 集合，写走 updateCityPhotos 云函数
-//   'alipay' —— 支付宝小程序云，小程序端不能直连 NoSQL，读写统一 POST 到
-//               cityApi 云函数的 HTTP 访问服务路由
+// 读写都 POST 到 cityApi 云函数的 HTTP 访问服务路由
+// （源码见 alipay-cloud/functions/cityApi/）。支付宝云的 NoSQL 不支持端上直连，
+// 所以分页、搜索正则、参数校验全在云函数里。
 //
-// 切到 alipay 前必须把下面三个值补齐，否则请求会失败：
-//   1. ALIPAY_API_URL：控制台 → 环境管理 → 访问服务 → HTTP 访问域名 + 路由路径
-//   2. EDIT_TOKEN：和 cityApi 云函数的 EDIT_TOKEN 环境变量一致（写操作用）
-//   3. 微信公众平台 → 开发 → 开发设置 → 服务器域名，把上面那个域名加进
-//      request 合法域名（域名需已备案，开发者工具里可先勾「不校验合法域名」）
+// 微信云开发那套已彻底移除：不需要 wx.cloud.init、不需要云函数目录、
+// 不需要环境 ID，`wx.cloud` 在小程序代码里不再出现。
 //
-// 注意：这个开关只管小程序端。网页版 web/assets/config.js 有独立开关，
-// 目前仍指微信云开发，所以小程序编辑的内容不会同步到网页版。
-
-export const BACKEND = 'alipay';
+// 换环境时确认三件事：
+//   1. ALIPAY_API_URL：控制台 → 环境管理 → 访问服务 → 默认域名 + 路由路径
+//   2. EDIT_TOKEN：与 cityApi 云函数的 EDIT_TOKEN 环境变量一致
+//   3. 微信公众平台 → 开发 → 开发设置 → 服务器域名 → request 合法域名
+//      加网关域名（只填域名，不带路径/端口）
 
 export const ALIPAY_API_URL = 'https://env-00jy72osv4i5.dev-hz.cloudbasefunction.cn/city-api';
 export const EDIT_TOKEN = 'dfaefqewfsa';
 
-export function isAlipay() {
-  return BACKEND === 'alipay';
-}
-
-// 统一的云函数调用。支付宝云的 HTTP 访问服务只收 POST，
+// 统一的云函数调用。HTTP 访问服务只收 POST；
 // 网关可能把云函数的返回值包在 result / body / data 里，逐层拆开
 export function alipayCall(action, params = {}) {
   if (!ALIPAY_API_URL) {
