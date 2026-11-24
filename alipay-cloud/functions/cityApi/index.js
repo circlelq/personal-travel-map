@@ -83,17 +83,32 @@ async function listAll() {
 
 async function byId(id) {
   if (!id) return [];
+  const core = idCore(id);
+
+  // 1) 常规路径：doc().get()。命中还要核一次核心 id，防止网关把别的记录塞回来
   try {
-    const rows = rowsOf(await db.collection(CITY).doc(String(id)).get());
-    if (rows.length) return rows;
+    const hit = rowsOf(await db.collection(CITY).doc(String(id)).get())
+      .filter(row => idCore(row && row._id) === core);
+    if (hit.length) return hit.slice(0, 1);
   } catch (err) {
-    // _id 可能被存成了 ObjectId，退化成按字段查
+    // _id 被平台转成 ObjectId 时 doc() 查不到，继续往下走
   }
+
+  // 2) 按字段查，同样按核心 id 比对，避免「查 A 却拿 B 当命中」把写入落到错的记录
   try {
-    const rows = rowsOf(await db.collection(CITY).where({ _id: String(id) }).limit(1).get());
-    // 兜底查询可能把 _id 存成 ObjectId 的文档也算进来，再比一次，
-    // 避免「明明查的是 A，却拿 B 当作命中」把写入落到错的记录上
-    return rows.filter(row => String(row && row._id) === String(id));
+    const hit = rowsOf(await db.collection(CITY).where({ _id: String(id) }).limit(1).get())
+      .filter(row => idCore(row && row._id) === core);
+    if (hit.length) return hit.slice(0, 1);
+  } catch (err) {
+    // 换最后一种
+  }
+
+  // 3) 兜底：记录数只有个位数，全表按核心 id 找一次，彻底绕开 _id 的类型差异。
+  //    支付宝云导入会把 24 位十六进制 _id 转成 ObjectId，SDK 读回来是
+  //    "map[$oid:xxx]" 这种字符串，前两种按字面值查都可能落空
+  try {
+    const hit = (await listAll()).filter(row => idCore(row && row._id) === core);
+    return hit.slice(0, 1);
   } catch (err) {
     console.error('byId 失败', err);
     return [];
@@ -223,6 +238,21 @@ function rowsOf(res) {
   if (res && res.data && typeof res.data === 'object') return [res.data];
   if (res && typeof res === 'object') return [res];
   return [];
+}
+
+// 把几种 _id 形态归一到同一把钥匙：
+//   "67724cd33d029c4584001322"            导入文件里的纯字符串
+//   "map[$oid:67724cd33d029c4584001322]" 支付宝云把主键转成 ObjectId 后 SDK 给回的形态
+//   { $oid: "67724..." }                  扩展 JSON 对象形态
+// 未来若改用非十六进制的自定义 id，就退化成整串小写比较
+function idCore(value) {
+  if (value == null) return '';
+  if (typeof value === 'object') {
+    return value.$oid ? String(value.$oid).toLowerCase() : '';
+  }
+  const s = String(value);
+  const m = s.match(/[0-9a-f]{24}/i);
+  return (m ? m[0] : s).toLowerCase();
 }
 
 function parseEvent(event) {

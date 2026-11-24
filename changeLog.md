@@ -24,6 +24,11 @@
 8. 新增 `alipay-cloud/cityApi.zip` 部署包（含 `node_modules`，约 3.6 MB，
    被 `.gitignore` 排除），控制台「本地上传」可直接用；README 补了重新打包命令
    与「先测 `{"action":"list"}` 再配网关」的验证顺序。
+9. 控制台实测 `{"action":"list"}` 返回 `success: true` / 5 条记录，但 `_id` 显示成
+   `map[$oid:67724cd...]`：支付宝云导入把 24 位十六进制主键转成了 ObjectId，
+   SDK 读回来的形态与导入文件不同，按字面值查详情会落空。`byId` 增加 `idCore()`
+   归一比对（抽取 24 位核心值），并加「全表按核心 id 找一次」的兜底；
+   两种形态互查都能命中，不必重新导入数据。
 
 ## 1.6.0
 
