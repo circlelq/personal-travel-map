@@ -244,7 +244,7 @@ python3 -m http.server 4173
 ### 部署状态与复现步骤
 
 **已完成**：数据导入（5 座城市）、`cityApi` 云函数部署与发布、`EDIT_TOKEN` 环境变量、
-访问服务 HTTP 路由。网关实测值：
+访问服务 HTTP 路由、微信 `request 合法域名` 白名单、体验版 1.6.2 上传。网关实测值：
 
 ```text
 ALIPAY_API_URL = https://env-00jy72osv4i5.dev-hz.cloudbasefunction.cn/city-api
@@ -255,13 +255,12 @@ EDIT_TOKEN     = dfaefqewfsa        （云函数环境变量，前端同值）
 `search` 拼音别名 `bj` → 北京、`check` 正确 token → `isAdmin: true` 错误 → `false`、
 `update` 用假 id → `NOT_FOUND`、错误 token → `FORBIDDEN`（写路径没有碰到真实数据）。
 
-**尚缺**：微信公众平台 → 开发设置 → `request 合法域名` 添加网关域名
-`https://env-00jy72osv4i5.dev-hz.cloudbasefunction.cn`（只填域名，不带 `/city-api`、不带端口）。
-这一步**待实测**：域名是 `cloudbasefunction.cn` 的子域，主域属支付宝云、已 ICP 备案
-（uniCloud 官方文档明确写「使用 uniCloud 后开发者不再需要自己购买、备案域名，直接把云厂商域名填进小程序后台即可」，
-并把 `{spaceId}.api-hz.cloudbasefunction.cn` 列为标准 `request 合法域名`）。
-备案按主域算、子域通用，且实测该域名 TLS 证书由 DigiCert 签发、SAN 覆盖、`SSL certificate verify ok`，
-所以大概率保存即通过，**不需要自己备案**。若后台仍拒绝，见下文「不备案的备选路径」。
+**`request 合法域名` 已验证通过，不需要自己备案**：在微信公众平台 → 开发设置 → 服务器域名
+添加 `https://env-00jy72osv4i5.dev-hz.cloudbasefunction.cn`（只填域名，不带 `/city-api`、不带端口），
+保存成功。依据：域名是 `cloudbasefunction.cn` 的子域，主域属支付宝云、已 ICP 备案
+（uniCloud 官方文档明确写「使用 uniCloud 后开发者不再需要自己购买、备案域名，直接把云厂商域名填进小程序后台即可」），
+备案按主域算、子域通用；该域名 TLS 证书由 DigiCert 签发、SAN 覆盖、`SSL certificate verify ok`。
+下面的「不备案的备选路径」本次**没有用上**，留作以后域名策略变化时参考。
 
 以下为复现步骤：
 
@@ -285,7 +284,7 @@ EDIT_TOKEN     = dfaefqewfsa        （云函数环境变量，前端同值）
    （官方文档：HTTP 访问服务目前只支持 POST，路由的「鉴权」功能还在维护中）
 5. 复制「默认域名 + 触发路径」，得到 `ALIPAY_API_URL`（本次即上面那个值）
 6. **微信公众平台 → 开发 → 开发设置 → 服务器域名**：把网关域名加进 `request 合法域名`
-   —— 本次**待实测**，主域已备案，通常可直接保存；填域名即可，不要带路径或端口
+   —— 已实测保存成功，主域已备案无需自己备案；填域名即可，不要带路径或端口
 7. （网页版不迁移，以下两步本次不需要）安全配置 → 云函数安全配置 → 安全来源加网页域名；
    COS 防盗链白名单加新站点域名。哪天把网页版也切过去，这两步必须补上，否则 H5 被跨域拦、图片全裂
 
@@ -303,14 +302,14 @@ EDIT_TOKEN     = dfaefqewfsa        （云函数环境变量，前端同值）
 
 ### 两个不同的限制，别混在一起
 
-**① 能不能请求**（备案 / 白名单）：`cloudbasefunction.cn` 主域已备案，子域通常可直接加进
-`request 合法域名`，见上面第 6 步。这关大概率不需要自己备案。
+**① 能不能请求**（备案 / 白名单）：`cloudbasefunction.cn` 主域已备案，子域已实测可直接加进
+`request 合法域名`，见上面第 6 步。**这关不需要自己备案，已验证通过。**
 
 **② 能不能长期稳定对外**：支付宝云自己把访问服务的默认域名标注为
 「仅能支持测试使用，请勿用于线上生产」——这是平台政策风险（流量风控、域名可能回收），
 跟备案无关。自己一个人看没问题；要长期公开分享，最终仍需绑自定义域名（那才要 ICP 备案）。
 
-### 不备案的备选路径
+### 不备案的备选路径（本次未用，留作参考）
 
 按代价从小到大：
 
