@@ -16,6 +16,14 @@
    5 座城市、含 `spot`，供支付宝云控制台直接导入。旧的 `city.1.json` 没有 `spot`，已过时。
 6. 编辑鉴权在支付宝云下改用 `EDIT_TOKEN`（云函数环境变量 + 前端一致）。
    访问服务鉴权尚在维护中、token 又在前端，**这不是强鉴权**，详见 README。
+7. 部署前按 `@alipay/faas-server-sdk@1.1.33` 的类型定义核对了云函数 API，修掉两处
+   与微信云开发写法不同的地方：`Document.get()` 直接返回文档对象或 `null`
+   （不是数组、也不是 `{data: [...]}`），`Document.update()` 返回 `{count}`
+   （不是 `{stats: {updated}}`）。`rowsOf` 与写入结果判定现在同时兼容多种形态，
+   否则详情页会查不到记录、写入成功也会被误报为失败。
+8. 新增 `alipay-cloud/cityApi.zip` 部署包（含 `node_modules`，约 3.6 MB，
+   被 `.gitignore` 排除），控制台「本地上传」可直接用；README 补了重新打包命令
+   与「先测 `{"action":"list"}` 再配网关」的验证顺序。
 
 ## 1.6.0
 

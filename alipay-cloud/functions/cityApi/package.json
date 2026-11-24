@@ -4,6 +4,6 @@
   "description": "旅行地图 city 集合的统一读写入口",
   "main": "index.js",
   "dependencies": {
-    "@alipay/faas-server-sdk": "latest"
+    "@alipay/faas-server-sdk": "1.1.33"
   }
 }

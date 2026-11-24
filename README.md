@@ -234,15 +234,27 @@ python3 -m http.server 4173
 
 ### 控制台配置（按顺序）
 
-1. **云函数** → 新建 `cityApi` → 上传 `alipay-cloud/functions/cityApi/` 目录
-2. 函数配置 → 环境变量 → 加 `EDIT_TOKEN`，值自己起一个长随机串
-3. **环境管理 → 访问服务** → 打开 HTTP 访问 → 新建路由，路径如 `/city-api`，函数选 `cityApi`
+1. **函数服务 → 函数列表 → 新建函数**：名称 `cityApi`，运行环境选 Node.js 18 或 20
+   （SDK 要求 Node >= 16）。代码页签选「本地上传」，上传仓库里的
+   `alipay-cloud/cityApi.zip`——包根目录直接是 `index.js` + `package.json` + `node_modules`
+   （内含 `@alipay/faas-server-sdk@1.1.33`，约 3.6 MB，不依赖云端安装依赖），
+   上传后点「发布」。若选「在线编辑」，把 `alipay-cloud/functions/cityApi/` 下两个文件的内容粘进去。
+   打包产物被 `.gitignore` 排除；改过源码后重新生成：
+   ```bash
+   cd alipay-cloud/functions/cityApi && npm i
+   zip -r ../../cityApi.zip index.js package.json node_modules
+   ```
+2. **函数配置 → 环境变量** → 加 `EDIT_TOKEN`，值自己起一个长随机串
+3. **测试页签先验证**：入参填 `{"action":"list"}` 点测试，返回 5 座城市即说明
+   云函数与刚导入的 `city` 集合已连通。**先做这一步**，别急着配网关，
+   否则后面出问题分不清是数据库、函数还是网关的锅。
+4. **环境管理 → 访问服务** → 打开 HTTP 访问 → 新建路由，路径如 `/city-api`，函数选 `cityApi`
    （官方文档：HTTP 访问服务目前只支持 POST，路由的「鉴权」功能还在维护中）
-4. 复制「默认域名 + 触发路径」，得到 `ALIPAY_API_URL`
-5. **安全配置 → 云函数安全配置 → 安全来源**：把网页所在域名加进去，
+5. 复制「默认域名 + 触发路径」，得到 `ALIPAY_API_URL`
+6. **安全配置 → 云函数安全配置 → 安全来源**：把网页所在域名加进去，
    否则 H5 请求会被跨域拦（官方 FAQ 对 H5 访问云函数的说明）
-6. **微信公众平台 → 开发 → 开发设置 → 服务器域名**：把网关域名加进 `request 合法域名`
-7. **COS 防盗链白名单**：网页若搬到支付宝云静态托管，把新站点域名加进去，
+7. **微信公众平台 → 开发 → 开发设置 → 服务器域名**：把网关域名加进 `request 合法域名`
+8. **COS 防盗链白名单**：网页若搬到支付宝云静态托管，把新站点域名加进去，
    否则图片会全部裂掉
 
 ### 安全边界

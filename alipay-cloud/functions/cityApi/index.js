@@ -169,7 +169,12 @@ async function update(req) {
   }
 
   const res = await db.collection(CITY).doc(cityId).update({ data: { photos } });
-  const updated = res && (res.updated != null ? res.updated : (res.stats && res.stats.updated));
+  // SDK 1.1.x 的 UpdateDocumentResult 是 { count }，不是微信云开发的 { stats: { updated } }；
+  // 三种形态都认，避免升级 SDK 后把成功写入误报成失败
+  const updated = res && (
+    res.count != null ? res.count
+      : (res.updated != null ? res.updated : (res.stats && res.stats.updated))
+  );
   if (updated === 0) {
     return fail('DB_ERROR', '写入失败：没有命中任何记录');
   }
@@ -208,12 +213,15 @@ function validate(req) {
 // 工具
 // ---------------------------------------------------------------------------
 
-// 各版本 SDK 的 get() 返回形态不统一：有的是数组，有的是 { data: [...] }，
-// doc().get() 还可能直接给文档对象
+// 各版本 SDK 的 get() 返回形态不统一：
+//   Collection.get() → 数组（SDK 1.1.x 的签名就是 Promise<Array<T>>）
+//   Query.get()      → 也可能是 { data: [...] }
+//   Document.get()   → 直接给文档对象或 null（Promise<T | null>），不是数组
 function rowsOf(res) {
   if (Array.isArray(res)) return res;
   if (res && Array.isArray(res.data)) return res.data;
   if (res && res.data && typeof res.data === 'object') return [res.data];
+  if (res && typeof res === 'object') return [res];
   return [];
 }
 
