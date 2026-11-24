@@ -7,15 +7,17 @@
 //
 // 切到 alipay 前必须把下面三个值补齐，否则请求会失败：
 //   1. ALIPAY_API_URL：控制台 → 环境管理 → 访问服务 → HTTP 访问域名 + 路由路径
-//                      例：https://xxx.cloudbase.alipay.com/city-api
 //   2. EDIT_TOKEN：和 cityApi 云函数的 EDIT_TOKEN 环境变量一致（写操作用）
 //   3. 微信公众平台 → 开发 → 开发设置 → 服务器域名，把上面那个域名加进
 //      request 合法域名（域名需已备案，开发者工具里可先勾「不校验合法域名」）
+//
+// 注意：这个开关只管小程序端。网页版 web/assets/config.js 有独立开关，
+// 目前仍指微信云开发，所以小程序编辑的内容不会同步到网页版。
 
-export const BACKEND = 'wechat';
+export const BACKEND = 'alipay';
 
-export const ALIPAY_API_URL = '';
-export const EDIT_TOKEN = '';
+export const ALIPAY_API_URL = 'https://env-00jy72osv4i5.dev-hz.cloudbasefunction.cn/city-api';
+export const EDIT_TOKEN = 'dfaefqewfsa';
 
 export function isAlipay() {
   return BACKEND === 'alipay';

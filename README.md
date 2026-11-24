@@ -18,8 +18,9 @@
 ## 技术栈
 
 - 原生小程序，基础库 3.10.2
-- 微信云开发（`wx.cloud`），使用 `city` 集合，写操作经云函数 `updateCityPhotos` 鉴权；
-  另备一套支付宝小程序云后端，见[切换后端](#切换后端到支付宝小程序云)
+- **小程序端**：支付宝小程序云，读写统一走 `cityApi` 云函数的 HTTP 访问服务；
+  微信云开发那套（`wx.cloud` 直读 + `updateCityPhotos` 云函数）作为回退备用，见[切换后端](#切换后端到支付宝小程序云)
+- **网页版**：仍是微信云开发（`wx.cloud` 那套在 Web SDK 下的等价实现）
 - 腾讯云 COS 存放图片（广州，桶 `city-1257850266`），两套后端共用同一份图
 
 ## 目录结构
@@ -47,7 +48,7 @@ template.json          新增城市的字段模板
 scripts/
 ├── emas-to-cloudbase.js   EMAS 数据转成云开发能导入的 JSON Lines
 └── migrate-city.js        旧格式数据迁移到新格式
-web/                       网页版，与小程序共用 city 集合，详见 web/README.md
+web/                       网页版，仍读微信云开发的 city 集合（与小程序已不同源），详见 web/README.md
 alipay-cloud/
 └── functions/cityApi/     支付宝云云函数：city 集合的统一读写入口
 changeLog.md               版本记录
@@ -168,15 +169,17 @@ node scripts/emas-to-cloudbase.js <EMAS导出文件> -c city -o cloudbase-import
 
 ## 网页版
 
-除了小程序，仓库里还有一份**纯静态网页**（`web/`），和小程序读写同一个 `city` 集合——
-数据是同一份，没有副本：在小程序里改一座城市的照片，网页刷新就能看到，反之也一样。
+除了小程序，仓库里还有一份**纯静态网页**（`web/`），用 `@cloudbase/js-sdk` 直连
+**微信云开发**的 `city` 集合。小程序端已切到支付宝小程序云（见[切换后端](#切换后端到支付宝小程序云)），
+所以**两边的数据现在不同步**：网页版停留在 2026-11-24 迁移前的那份快照，
+小程序里新编辑的照片只在支付宝云里。
 
 | 页面 | 说明 |
 | --- | --- |
 | `web/index.html` | 全部城市，按最近到访排序的瀑布流 |
 | `web/city.html?id=城市ID` | 城市详情：封面、概览、按景点分组的照片、全屏看图 |
 
-它不是在浏览器里跑小程序，也没有第二套后端：页面用 `@cloudbase/js-sdk` 直接连云开发数据库，
+它不是在浏览器里跑小程序，网页版本身也没有独立服务进程：页面用 `@cloudbase/js-sdk` 直接连微信云开发数据库，
 照片分组的逻辑从 `miniprogram/utils/city.js` 整个搬到了 `web/assets/city.js`
 （**两边必须同源**，改逻辑时记得同步，否则小程序和网页会渲染出不一样的结果）。
 图片继续走 COS，没做任何迁移。
@@ -207,13 +210,14 @@ python3 -m http.server 4173
 
 ## 切换后端到支付宝小程序云
 
-代码里有两套后端，**默认仍是微信云开发**（`BACKEND = 'wechat'`），切过去之前线上行为不变。
-开关各一处：
+代码里有两套后端，**当前状态（2026-11-24）**：
 
-| 端 | 文件 | 要填的值 |
-|---|---|---|
-| 小程序 | `miniprogram/utils/backend.js` | `BACKEND`、`ALIPAY_API_URL`、`EDIT_TOKEN` |
-| 网页版 | `web/assets/config.js` | `BACKEND`、`ALIPAY_API_URL` |
+| 端 | 文件 | `BACKEND` | 读的是 |
+|---|---|---|---|
+| 小程序 | `miniprogram/utils/backend.js` | `'alipay'` | 支付宝小程序云 `cityApi` 云函数 |
+| 网页版 | `web/assets/config.js` | `'wechat'` | 微信云开发 `city` 集合 |
+
+也就是说**两边的数据已经不再同步**：小程序里编辑的照片写进支付宝云，网页版仍读微信云那份旧数据。网页版暂不迁移，所以 `cloudbase.iife.js` 还得留着。要把网页版也切过去，改 `web/assets/config.js` 的两个值即可。
 
 微信云开发时小程序端直读 `city` 集合；**支付宝小程序云的 NoSQL 不支持端上直连**，
 读和写统一 POST 到云函数 `cityApi`（`alipay-cloud/functions/cityApi/`），按 `action`
@@ -237,7 +241,24 @@ python3 -m http.server 4173
 不再是导入文件里的纯 24 位。`cityApi` 的 `byId` 用 `idCore()` 抽出 24 位核心值比对，
 两种形态互相查都能命中，**不需要为此重新导入数据**；前端链接直接用列表返回的 `_id` 即可。
 
-### 控制台配置（按顺序）
+### 部署状态与复现步骤
+
+**已完成**：数据导入（5 座城市）、`cityApi` 云函数部署与发布、`EDIT_TOKEN` 环境变量、
+访问服务 HTTP 路由。网关实测值：
+
+```text
+ALIPAY_API_URL = https://env-00jy72osv4i5.dev-hz.cloudbasefunction.cn/city-api
+EDIT_TOKEN     = dfaefqewfsa        （云函数环境变量，前端同值）
+```
+
+网关已用 POST 逐个验证：`list` 返回 5 座城市、`detail`/`byName` 各 1 条、
+`search` 拼音别名 `bj` → 北京、`check` 正确 token → `isAdmin: true` 错误 → `false`、
+`update` 用假 id → `NOT_FOUND`、错误 token → `FORBIDDEN`（写路径没有碰到真实数据）。
+
+**尚缺**：微信公众平台 → 开发设置 → `request 合法域名` 添加网关域名。
+默认域名未备案，添加不了；开发者工具里勾「不校验合法域名」可先本地调试，真机长期用需绑已备案自定义域名（见下文硬门槛）。
+
+以下为复现步骤：
 
 1. **函数服务 → 函数列表 → 新建函数**：名称 `cityApi`，运行环境选 Node.js 18 或 20
    （SDK 要求 Node >= 16）。代码页签选「本地上传」，上传仓库里的
@@ -257,12 +278,11 @@ python3 -m http.server 4173
    否则后面出问题分不清是数据库、函数还是网关的锅。
 4. **环境管理 → 访问服务** → 打开 HTTP 访问 → 新建路由，路径如 `/city-api`，函数选 `cityApi`
    （官方文档：HTTP 访问服务目前只支持 POST，路由的「鉴权」功能还在维护中）
-5. 复制「默认域名 + 触发路径」，得到 `ALIPAY_API_URL`
-6. **安全配置 → 云函数安全配置 → 安全来源**：把网页所在域名加进去，
-   否则 H5 请求会被跨域拦（官方 FAQ 对 H5 访问云函数的说明）
-7. **微信公众平台 → 开发 → 开发设置 → 服务器域名**：把网关域名加进 `request 合法域名`
-8. **COS 防盗链白名单**：网页若搬到支付宝云静态托管，把新站点域名加进去，
-   否则图片会全部裂掉
+5. 复制「默认域名 + 触发路径」，得到 `ALIPAY_API_URL`（本次即上面那个值）
+6. **微信公众平台 → 开发 → 开发设置 → 服务器域名**：把网关域名加进 `request 合法域名`
+   —— 本次**未完成**，默认域名未备案加不进去，见下文硬门槛
+7. （网页版不迁移，以下两步本次不需要）安全配置 → 云函数安全配置 → 安全来源加网页域名；
+   COS 防盗链白名单加新站点域名。哪天把网页版也切过去，这两步必须补上，否则 H5 被跨域拦、图片全裂
 
 ### 安全边界
 
@@ -272,7 +292,9 @@ python3 -m http.server 4173
 
 ### 回退
 
-两个 `BACKEND` 改回 `'wechat'` 即可，数据不用动，也不需要重新部署云函数。
+把 `miniprogram/utils/backend.js` 的 `BACKEND` 改回 `'wechat'` 即可，数据不用动，
+也不需要重新部署云函数。注意回退后小程序读的是微信云那份旧数据，
+迁移后在支付宝云里做的编辑不会带过去。
 
 ### 一个硬门槛
 
