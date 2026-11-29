@@ -62,7 +62,7 @@ node scripts/export-cities.mjs
 2. 剥掉 `links`（含小红书 `xsecToken` 访问凭据，不进公开仓库），网页本来也不展示外链
 3. 校验每条记录都有 `_id` / `name` / `photos`；列表为空时**中止而不覆盖**旧快照
 
-只读 `list`，不需要 `EDIT_TOKEN`。快照里的 `generatedAt` 是导出时间，想确认数据新旧看这个字段。
+只读 `list`，不需要管理员登录。快照里的 `generatedAt` 是导出时间，想确认数据新旧看这个字段。
 换网关地址时用 `node scripts/export-cities.mjs https://新网关/city-api`。
 
 > 网页版**只读**，写操作仍只能在小程序里做。这是静态化唯一的代价，

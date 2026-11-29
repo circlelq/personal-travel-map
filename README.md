@@ -33,9 +33,9 @@ miniprogram/
 ├── app.json           页面注册与 tabBar
 ├── app.wxss           全局设计变量
 ├── utils/
-│   ├── backend.js     支付宝云网关地址、EDIT_TOKEN 与 wx.request 封装
+│   ├── backend.js     支付宝云网关地址与 wx.request 封装
 │   ├── db.js          数据访问层：按 action 调 cityApi
-│   ├── admin.js       编辑权限与照片写入
+│   ├── admin.js       微信登录、管理员会话与照片写入
 │   └── city.js        文档归一化、COS 图片地址与照片分组
 └── pages/
     ├── index/         城市列表
@@ -113,12 +113,13 @@ changeLog.md               版本记录
 
 ### 编辑权限
 
-写操作统一走 `cityApi` 云函数：客户端先调一次 `check` 问「我是不是管理员」，
-是才显示编辑入口；`update` 时云函数再比对一次 `EDIT_TOKEN`（函数环境变量，
-值与 `miniprogram/utils/backend.js` 一致）。
+写操作统一走 `cityApi` 云函数。客户端通过 `wx.login()` 取得一次性 `code`，
+云函数用服务端的微信 AppSecret 换取真实 `openid`，再核对 `ADMIN_OPENIDS` 白名单。
+管理员会拿到有效期 2 小时的 HMAC 签名会话；`update` 每次都重新验证签名、有效期和白名单，
+过期后客户端自动重新登录并重试一次。非管理员拿不到会话，查询接口保持公开。
 
-**这不是强鉴权**：token 写在前端代码里能被反编译拿到，只是把随手乱写挡在外面。
-对公开只读的个人相册够用，别拿这套存敏感数据。详见[安全边界](#安全边界)。
+微信 AppSecret、`SESSION_SECRET` 和管理员名单只配置在云函数环境变量中，前端没有共享写入密钥。
+`openid` 是账号标识，不是密码；首次配置时可从开发者工具控制台查看当前账号的 `openid`。
 
 ### 从旧格式迁移
 
@@ -138,7 +139,7 @@ changeLog.md               版本记录
 ## 本地运行
 
 1. 微信开发者工具导入 `miniprogram` 目录
-2. 确认 `utils/backend.js` 里的 `ALIPAY_API_URL`、`EDIT_TOKEN` 与支付宝云函数一致
+2. 确认 `utils/backend.js` 里的 `ALIPAY_API_URL` 指向已部署的 `cityApi`
 3. 微信公众平台 → 开发 → 开发设置 → 服务器域名 → `request 合法域名` 加网关域名
    （开发者工具里可先勾「不校验合法域名」）
 
@@ -195,8 +196,8 @@ python3 -m http.server 4173
 
 支付宝云的 NoSQL 不支持端上直连，小程序读写统一 POST 到云函数
 `cityApi`（`alipay-cloud/functions/cityApi/`），按 `action` 分发
-`list / detail / byName / search / check / update`。分页查询、搜索正则、
-参数校验都在云函数里；搜索规则与 `miniprogram/utils/city.js` 的
+`list / detail / byName / search / login / update`。分页查询、搜索正则、
+登录鉴权和参数校验都在云函数里；搜索规则与 `miniprogram/utils/city.js` 的
 `buildCityQueries` 保持同源，改一边要同步另一边。
 页面代码不用感知后端，`normalizeCity` 和照片分组逻辑两端共用同一套。
 
@@ -218,17 +219,14 @@ python3 -m http.server 4173
 
 ### 部署状态与复现步骤
 
-**已完成**：数据导入（5 座城市）、`cityApi` 云函数部署与发布、`EDIT_TOKEN` 环境变量、
-访问服务 HTTP 路由、微信 `request 合法域名` 白名单、体验版上传。网关实测值：
+现有数据、HTTP 路由和微信 `request` 合法域名可以沿用，网关地址不变：
 
 ```text
 ALIPAY_API_URL = https://env-00jy72osv4i5.dev-hz.cloudbasefunction.cn/city-api
-EDIT_TOKEN     = dfaefqewfsa        （云函数环境变量，前端同值）
 ```
 
-网关已用 POST 逐个验证：`list` 返回 5 座城市、`detail`/`byName` 各 1 条、
-`search` 拼音别名 `bj` → 北京、`check` 正确 token → `isAdmin: true` 错误 → `false`、
-`update` 用假 id → `NOT_FOUND`、错误 token → `FORBIDDEN`（写路径没有碰到真实数据）。
+鉴权已改为微信 `openid` 白名单。源码部署并按下文配置环境变量后，`login` 返回当前账号是否管理员，
+`update` 对缺少、伪造或过期会话返回 `FORBIDDEN` / `AUTH_EXPIRED`，不会再接受旧的 `EDIT_TOKEN`。
 
 **`request 合法域名` 已验证通过，不需要自己备案**：在微信公众平台 → 开发设置 → 服务器域名
 添加 `https://env-00jy72osv4i5.dev-hz.cloudbasefunction.cn`（只填域名，不带 `/city-api`、不带端口），
@@ -252,7 +250,13 @@ EDIT_TOKEN     = dfaefqewfsa        （云函数环境变量，前端同值）
    cd alipay-cloud/functions/cityApi && npm i
    zip -r ../../cityApi.zip index.js package.json node_modules
    ```
-2. **函数配置 → 环境变量** → 加 `EDIT_TOKEN`，值自己起一个长随机串
+2. **函数配置 → 环境变量** → 配置下面四项；首次不知道自己的 `openid` 时，
+   `ADMIN_OPENIDS` 先留空，此时登录可用但写入全部关闭：
+   - `WECHAT_APPID`：微信公众平台 → 开发管理 → 开发设置里的 AppID
+   - `WECHAT_APPSECRET`：同页的 AppSecret，只放云函数，不要发给他人或提交到仓库
+   - `SESSION_SECRET`：在本机运行 `openssl rand -hex 32` 生成，结果只放云函数
+   - `ADMIN_OPENIDS`：管理员 `openid`，多个用英文逗号分隔；首次可暂空
+   修改环境变量后重新发布函数。旧的 `EDIT_TOKEN` 不再使用，验证新登录后可删除。
 3. **测试页签先验证**：入参填 `{"action":"list"}` 点测试，返回 5 座城市即说明
    云函数与刚导入的 `city` 集合已连通。再测一次详情，把 `list` 里第一条的 `_id`
    原样填进去：`{"action":"detail","id":"map[$oid:67724cd33d029c4584001322]"}`，
@@ -264,11 +268,24 @@ EDIT_TOKEN     = dfaefqewfsa        （云函数环境变量，前端同值）
 6. **微信公众平台 → 开发 → 开发设置 → 服务器域名**：把网关域名加进 `request 合法域名`
    —— 已实测保存成功，主域已备案无需自己备案；填域名即可，不要带路径或端口
 
+**首次取得并配置管理员 `openid`**：
+
+1. 先部署新版云函数和前端，保持 `ADMIN_OPENIDS` 为空，在微信开发者工具中编译并进入首页。
+2. 控制台会打印 `当前微信 openid: ... 管理员: false`。复制这个 `openid`；它不是密码。
+3. 把它填入云函数的 `ADMIN_OPENIDS`，保存并重新发布函数，然后重新编译小程序。
+4. 控制台显示 `管理员: true`，首页长按卡片进入编辑页，做一次真实保存验证。
+5. 验证成功后删除旧 `EDIT_TOKEN` 环境变量，再上传新的体验版 / 正式版。
+   部署新版云函数但尚未配置白名单期间，写入会暂时关闭，这是预期行为。
+
 ### 安全边界
 
-`EDIT_TOKEN` 写在前端代码里，能被反编译拿到；访问服务的鉴权又还在维护中。
-所以这**不是强鉴权**，只是把随手乱写挡在外面。对公开只读的个人相册够用，
-别拿这套存敏感数据。要强鉴权得等访问服务的鉴权能力，或把写操作留在有身份的通道。
+查询接口仍然公开，照片编辑只允许 `ADMIN_OPENIDS` 中的微信账号。云函数直接调用
+微信 `jscode2session`，不信任客户端提交的 `openid`；会话签名密钥和微信 AppSecret 均不下发前端。
+会话有效期 2 小时，撤销管理员可立即从白名单删除对应 `openid`，后续写请求会被拒绝。
+
+如果 AppSecret 或 `SESSION_SECRET` 泄露，应立即在微信后台 / 云函数中更换。更换
+`SESSION_SECRET` 会使所有现有会话失效。云函数仍应保留参数校验和最小写入范围；
+HTTPS 只保护传输过程，不能代替身份鉴权。
 
 ### 两个不同的限制，别混在一起
 

@@ -7,14 +7,12 @@
 // 微信云开发那套已彻底移除：不需要 wx.cloud.init、不需要云函数目录、
 // 不需要环境 ID，`wx.cloud` 在小程序代码里不再出现。
 //
-// 换环境时确认三件事：
+// 换环境时确认两件事：
 //   1. ALIPAY_API_URL：控制台 → 环境管理 → 访问服务 → 默认域名 + 路由路径
-//   2. EDIT_TOKEN：与 cityApi 云函数的 EDIT_TOKEN 环境变量一致
-//   3. 微信公众平台 → 开发 → 开发设置 → 服务器域名 → request 合法域名
+//   2. 微信公众平台 → 开发 → 开发设置 → 服务器域名 → request 合法域名
 //      加网关域名（只填域名，不带路径/端口）
 
 export const ALIPAY_API_URL = 'https://env-00jy72osv4i5.dev-hz.cloudbasefunction.cn/city-api';
-export const EDIT_TOKEN = 'dfaefqewfsa';
 
 // 统一的云函数调用。HTTP 访问服务只收 POST；
 // 网关可能把云函数的返回值包在 result / body / data 里，逐层拆开
@@ -24,7 +22,6 @@ export function alipayCall(action, params = {}) {
   }
 
   const payload = Object.assign({ action }, params);
-  if (payload.token === undefined) payload.token = EDIT_TOKEN;
 
   return new Promise((resolve, reject) => {
     wx.request({

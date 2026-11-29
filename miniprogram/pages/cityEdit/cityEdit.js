@@ -380,7 +380,17 @@ function showSaveError(err) {
   if (code === 'FORBIDDEN') {
     wx.showModal({
       title: '没有编辑权限',
-      content: (err && err.message) || '编辑口令未配置或不一致，请检查前端与 cityApi 的 EDIT_TOKEN。',
+      content: (err && err.message) || '当前微信账号不在管理员白名单中。',
+      showCancel: false,
+      confirmColor: '#557e56',
+    });
+    return;
+  }
+
+  if (code === 'AUTH_CONFIG' || code === 'AUTH_ERROR' || code === 'AUTH_EXPIRED') {
+    wx.showModal({
+      title: '管理员身份验证失败',
+      content: (err && err.message) || '请重新进入小程序后再试。',
       showCancel: false,
       confirmColor: '#557e56',
     });

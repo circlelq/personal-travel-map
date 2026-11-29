@@ -11,6 +11,8 @@
 // 控制台直接测试时 event 就是业务对象本身。
 
 const cloud = require('@alipay/faas-server-sdk');
+const crypto = require('crypto');
+const https = require('https');
 
 const db = cloud.database();
 const _ = db.command;
@@ -20,10 +22,14 @@ const CITY = 'city';
 const PAGE_SIZE = 100;
 const MAX_PAGES = 50;
 
-// 写操作的口令，优先读环境变量（控制台 → 函数配置 → 环境变量），
-// 和前端 utils/backend.js 里的 EDIT_TOKEN 必须一致。
-// 注意：这不是强鉴权，见 README「切换后端」一节
-const EDIT_TOKEN = (process.env && process.env.EDIT_TOKEN) || '';
+const WECHAT_APPID = process.env.WECHAT_APPID || '';
+const WECHAT_APPSECRET = process.env.WECHAT_APPSECRET || '';
+const SESSION_SECRET = process.env.SESSION_SECRET || '';
+const ADMIN_OPENIDS = new Set((process.env.ADMIN_OPENIDS || '')
+  .split(',')
+  .map(item => item.trim())
+  .filter(Boolean));
+const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 
 const MAX_PHOTOS = 200;
 const MAX_FILE_LEN = 120;
@@ -48,8 +54,8 @@ exports.main = async (event = {}, context = {}) => {
       case 'search':
         return ok({ items: await search(req.keyword) });
 
-      case 'check':
-        return ok({ isAdmin: Boolean(req.token && EDIT_TOKEN && req.token === EDIT_TOKEN) });
+      case 'login':
+        return await login(req);
 
       case 'update':
         return await update(req);
@@ -152,15 +158,116 @@ async function search(keyword) {
 }
 
 // ---------------------------------------------------------------------------
-// 写
+// 登录与写
 // ---------------------------------------------------------------------------
 
-async function update(req) {
-  if (!EDIT_TOKEN) {
-    return fail('FORBIDDEN', '云函数没配 EDIT_TOKEN 环境变量，写入已关闭');
+async function login(req) {
+  if (!loginConfigured()) {
+    return fail('AUTH_CONFIG', '云函数未完整配置微信登录');
   }
-  if (!req.token || req.token !== EDIT_TOKEN) {
-    return fail('FORBIDDEN', '没有编辑权限');
+  if (!req.code || typeof req.code !== 'string' || req.code.length > 128) {
+    return fail('BAD_REQUEST', '微信登录 code 不合法');
+  }
+
+  let openid;
+  try {
+    openid = await exchangeWechatCode(req.code);
+  } catch (err) {
+    console.error('微信 code 换 openid 失败', err);
+    return fail('AUTH_ERROR', '微信登录失败，请稍后重试');
+  }
+
+  const isAdmin = ADMIN_OPENIDS.has(openid);
+  return ok({
+    isAdmin,
+    openid,
+    session: isAdmin ? createSession(openid) : '',
+  });
+}
+
+function loginConfigured() {
+  return Boolean(WECHAT_APPID && WECHAT_APPSECRET && SESSION_SECRET.length >= 32);
+}
+
+function authConfigured() {
+  return loginConfigured() && ADMIN_OPENIDS.size > 0;
+}
+
+function exchangeWechatCode(code) {
+  const query = new URLSearchParams({
+    appid: WECHAT_APPID,
+    secret: WECHAT_APPSECRET,
+    js_code: code,
+    grant_type: 'authorization_code',
+  });
+
+  return new Promise((resolve, reject) => {
+    const request = https.get('https://api.weixin.qq.com/sns/jscode2session?' + query, res => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => {
+        body += chunk;
+        if (body.length > 8192) request.destroy(new Error('微信登录响应过大'));
+      });
+      res.on('end', () => {
+        if (res.statusCode !== 200) {
+          reject(new Error('微信登录接口返回 HTTP ' + res.statusCode));
+          return;
+        }
+        try {
+          const data = JSON.parse(body);
+          if (!data.openid || data.errcode) {
+            reject(new Error('微信登录接口拒绝 code：' + (data.errmsg || data.errcode || '未知错误')));
+            return;
+          }
+          resolve(String(data.openid));
+        } catch (err) {
+          reject(new Error('微信登录接口返回了无效 JSON'));
+        }
+      });
+    });
+    request.setTimeout(10000, () => request.destroy(new Error('微信登录接口超时')));
+    request.on('error', reject);
+  });
+}
+
+function createSession(openid) {
+  const payload = Buffer.from(JSON.stringify({
+    openid,
+    expiresAt: Date.now() + SESSION_TTL_MS,
+  })).toString('base64url');
+  return payload + '.' + signSession(payload);
+}
+
+function verifySession(session) {
+  if (typeof session !== 'string' || session.length > 2048) return null;
+  const parts = session.split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+
+  const actual = Buffer.from(parts[1]);
+  const expected = Buffer.from(signSession(parts[0]));
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
+
+  try {
+    const data = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+    if (!data || typeof data.openid !== 'string' || typeof data.expiresAt !== 'number') return null;
+    if (data.expiresAt <= Date.now() || !ADMIN_OPENIDS.has(data.openid)) return null;
+    return data;
+  } catch (err) {
+    return null;
+  }
+}
+
+function signSession(payload) {
+  return crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+}
+
+async function update(req) {
+  if (!authConfigured()) {
+    return fail('AUTH_CONFIG', '云函数未完整配置微信登录和管理员白名单');
+  }
+  if (!verifySession(req.session)) {
+    return fail(req.session ? 'AUTH_EXPIRED' : 'FORBIDDEN', '登录已过期或没有编辑权限');
   }
 
   const invalid = validate(req);

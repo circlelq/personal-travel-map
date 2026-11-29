@@ -33,8 +33,8 @@ Page({
     this.checkCanEdit();
   },
 
-  // 问一次云函数「我是不是管理员」，不是就不显示编辑入口。
-  // 服务端会校验 EDIT_TOKEN，客户端不能绕过写入校验
+  // 通过微信登录问云函数「我是不是管理员」，不是就不显示编辑入口。
+  // 云函数直接校验 openid 白名单，客户端不能绕过写入校验
   checkCanEdit() {
     checkAdmin().then(body => {
       console.info('编辑权限 isAdmin:', !!body.isAdmin);
