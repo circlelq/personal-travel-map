@@ -6,6 +6,7 @@ import {
   fallbackCoverUrl,
 } from '../../utils/city';
 import { fetchCityById } from '../../utils/db';
+import { downloadMarkerIcon } from '../../utils/map';
 
 // 地图卡片的最小可视跨度（公里）：标记点少时也要留出城市尺度的视野，
 // 否则 includePoints 会把镜头怼到最大级别，只剩一个图钉看不出是哪
@@ -108,6 +109,16 @@ Page({
     }, () => {
       this.includePointsOne(false);
     });
+
+    if (markers.length) {
+      const remoteIcon = avatarUrl(city.name);
+      downloadMarkerIcon(remoteIcon).then(iconPath => {
+        if (iconPath === remoteIcon) return;
+        this.setData({
+          markers: markers.map(marker => ({ ...marker, iconPath })),
+        });
+      });
+    }
   },
 
   // 打开大图，可左右滑动浏览该城市的所有照片

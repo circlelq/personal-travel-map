@@ -1,6 +1,7 @@
 // map.js
 import { normalizeCity, avatarUrl } from '../../utils/city';
 import { fetchAllCities } from '../../utils/db';
+import { downloadMarkerIcon } from '../../utils/map';
 
 Page({
   data: {
@@ -24,10 +25,13 @@ Page({
     try {
       const list = await fetchAllCities();
       const allCity = list.map(normalizeCity).filter(Boolean);
+      // 地图在部分真机上加载网络 iconPath 不稳定，先下载成临时文件。
+      // 每座城市只下载一次，多坐标点共用同一个头像。
+      const iconPaths = await Promise.all(allCity.map(city => downloadMarkerIcon(avatarUrl(city.name))));
       const markers = [];
       let number = 0;
 
-      allCity.forEach(city => {
+      allCity.forEach((city, cityIndex) => {
         const avatar = avatarUrl(city.name);
 
         city.locations.forEach(point => {
@@ -36,7 +40,7 @@ Page({
             city_id: city._id,
             latitude: point.lat,
             longitude: point.lng,
-            iconPath: avatar,
+            iconPath: iconPaths[cityIndex],
             width: 50,
             height: 50,
             joinCluster: true,

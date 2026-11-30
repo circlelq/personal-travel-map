@@ -142,6 +142,8 @@ changeLog.md               版本记录
 2. 确认 `utils/backend.js` 里的 `ALIPAY_API_URL` 指向已部署的 `cityApi`
 3. 微信公众平台 → 开发 → 开发设置 → 服务器域名 → `request 合法域名` 加网关域名
    （开发者工具里可先勾「不校验合法域名」）
+4. 同页的 `downloadFile 合法域名` 加 `https://city-1257850266.cos.ap-guangzhou.myqcloud.com`，
+   首页地图和详情页地图会先把 COS 头像下载成临时文件再作为 marker 图标，真机必须配置这一项。
 
 前端零 npm 依赖，不需要「构建 npm」，也不需要部署微信云函数。
 
@@ -267,6 +269,8 @@ ALIPAY_API_URL = https://env-00jy72osv4i5.dev-hz.cloudbasefunction.cn/city-api
 5. 复制「默认域名 + 触发路径」，得到 `ALIPAY_API_URL`（本次即上面那个值）
 6. **微信公众平台 → 开发 → 开发设置 → 服务器域名**：把网关域名加进 `request 合法域名`
    —— 已实测保存成功，主域已备案无需自己备案；填域名即可，不要带路径或端口
+7. 同页把 `https://city-1257850266.cos.ap-guangzhou.myqcloud.com` 加进 `downloadFile 合法域名`，
+   供首页地图和详情页地图下载城市头像；COS 防盗链白名单还需允许 `https://servicewechat.com`，不能只放网页版域名。
 
 **首次取得并配置管理员 `openid`**：
 
